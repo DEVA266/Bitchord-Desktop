@@ -1,14 +1,22 @@
 use parking_lot::Mutex;
 use serde_json::{json, Value};
+#[cfg(windows)]
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
+#[cfg(unix)]
+use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const DISCORD_CLIENT_ID: &str = "1312802411220271124";
 
+#[cfg(windows)]
+type IpcStream = File;
+#[cfg(unix)]
+type IpcStream = UnixStream;
+
 pub struct DiscordService {
-    pipe: Arc<Mutex<Option<File>>>,
+    pipe: Arc<Mutex<Option<IpcStream>>>,
     state: Arc<Mutex<DiscordInner>>,
 }
 
@@ -187,29 +195,26 @@ impl DiscordService {
         }
         let client_id = std::env::var("BITCHORD_DISCORD_CLIENT_ID")
             .unwrap_or_else(|_| DISCORD_CLIENT_ID.to_string());
-        for idx in 0..10 {
-            let path = format!(r"\\.\pipe\discord-ipc-{idx}");
-            if let Ok(mut f) = OpenOptions::new().read(true).write(true).open(&path) {
-                let handshake = json!({ "v": 1, "client_id": client_id });
-                if write_ipc_frame(&mut f, 0, &handshake).is_ok() {
-                    if let Ok((_op, reply)) = read_ipc_frame(&mut f) {
-                        let user = reply.pointer("/data/user").map(|u| {
-                            let username = u.get("username").and_then(|v| v.as_str()).unwrap_or("Discord");
-                            let name = u.get("global_name").and_then(|v| v.as_str()).unwrap_or(username);
-                            let id = u.get("id").and_then(|v| v.as_str()).unwrap_or("");
-                            let avatar = u.get("avatar").and_then(|v| v.as_str()).map(|a| {
-                                format!("https://cdn.discordapp.com/avatars/{id}/{a}.png")
-                            });
-                            json!({ "name": name, "username": username, "avatarUrl": avatar })
+        for mut f in open_discord_ipc_candidates() {
+            let handshake = json!({ "v": 1, "client_id": client_id });
+            if write_ipc_frame(&mut f, 0, &handshake).is_ok() {
+                if let Ok((_op, reply)) = read_ipc_frame(&mut f) {
+                    let user = reply.pointer("/data/user").map(|u| {
+                        let username = u.get("username").and_then(|v| v.as_str()).unwrap_or("Discord");
+                        let name = u.get("global_name").and_then(|v| v.as_str()).unwrap_or(username);
+                        let id = u.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                        let avatar = u.get("avatar").and_then(|v| v.as_str()).map(|a| {
+                            format!("https://cdn.discordapp.com/avatars/{id}/{a}.png")
                         });
-                        *self.pipe.lock() = Some(f);
-                        let mut s = self.state.lock();
-                        s.connected = true;
-                        s.gateway = "ready";
-                        s.user = user;
-                        s.problem = None;
-                        return true;
-                    }
+                        json!({ "name": name, "username": username, "avatarUrl": avatar })
+                    });
+                    *self.pipe.lock() = Some(f);
+                    let mut s = self.state.lock();
+                    s.connected = true;
+                    s.gateway = "ready";
+                    s.user = user;
+                    s.problem = None;
+                    return true;
                 }
             }
         }
@@ -237,7 +242,51 @@ impl DiscordService {
     }
 }
 
-fn write_ipc_frame(f: &mut File, op: u32, payload: &Value) -> Result<(), String> {
+#[cfg(windows)]
+fn open_discord_ipc_candidates() -> Vec<IpcStream> {
+    let mut out = Vec::new();
+    for idx in 0..10 {
+        let path = format!(r"\\.\pipe\discord-ipc-{idx}");
+        if let Ok(f) = OpenOptions::new().read(true).write(true).open(&path) {
+            out.push(f);
+        }
+    }
+    out
+}
+
+#[cfg(unix)]
+fn open_discord_ipc_candidates() -> Vec<IpcStream> {
+    let mut dirs: Vec<String> = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"]
+        .iter()
+        .filter_map(|var| std::env::var(var).ok())
+        .filter(|s| !s.trim().is_empty())
+        .collect();
+    dirs.push("/tmp".to_string());
+    dirs.dedup();
+
+    let mut out = Vec::new();
+    for dir in &dirs {
+        let base = std::path::Path::new(dir);
+        for sub in ["", "app/com.discordapp.Discord", "snap.discord"] {
+            let folder = if sub.is_empty() {
+                base.to_path_buf()
+            } else {
+                base.join(sub)
+            };
+            for idx in 0..10 {
+                let sock = folder.join(format!("discord-ipc-{idx}"));
+                if let Ok(stream) = UnixStream::connect(&sock) {
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(2)));
+                    out.push(stream);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn write_ipc_frame(f: &mut IpcStream, op: u32, payload: &Value) -> Result<(), String> {
     let bytes = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
     let mut header = [0u8; 8];
     header[..4].copy_from_slice(&op.to_le_bytes());
@@ -247,7 +296,7 @@ fn write_ipc_frame(f: &mut File, op: u32, payload: &Value) -> Result<(), String>
     f.flush().map_err(|e| e.to_string())
 }
 
-fn read_ipc_frame(f: &mut File) -> Result<(u32, Value), String> {
+fn read_ipc_frame(f: &mut IpcStream) -> Result<(u32, Value), String> {
     let mut header = [0u8; 8];
     f.read_exact(&mut header).map_err(|e| e.to_string())?;
     let op = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);

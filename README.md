@@ -2,14 +2,14 @@
 
 <img src="src-tauri/icons/128x128.png" alt="BitChord Logo" width="96" height="96" />
 
-# BitChord for Windows
+# BitChord for Linux
 
-**Lightweight, open-source music desktop client for Windows 10 & Windows 11 — featuring lossless audio playback via external addons, bit-perfect WASAPI Exclusive output, and synced lyrics.**
+**Lightweight, open-source music desktop client for Linux — featuring lossless audio playback via external addons, bit-perfect ALSA Direct / PipeWire output, MPRIS2 media controls, and synced lyrics.**
 
-### [Download Here — Latest Windows Releases](https://github.com/DEVA266/BitChord-Windows/releases)
+### [Download Here — Latest Linux & Windows Releases](https://github.com/DEVA266/Bitchord-Desktop/releases)
 
-[![Download Here](https://img.shields.io/badge/Download%20Here-BitChord%20v1.0.0%20for%20Windows-1DB954?style=for-the-badge&logo=windows)](https://github.com/DEVA266/BitChord-Windows/releases)
-[![Release v1.0.0](https://img.shields.io/github/v/release/DEVA266/BitChord-Windows?style=for-the-badge&color=2b2d31)](https://github.com/DEVA266/BitChord-Windows/releases/tag/v1.0.0)
+[![Download Here](https://img.shields.io/badge/Download%20Here-BitChord%20v1.0.0%20for%20Linux-1DB954?style=for-the-badge&logo=linux)](https://github.com/DEVA266/Bitchord-Desktop/releases)
+[![Release v1.0.0](https://img.shields.io/github/v/release/DEVA266/Bitchord-Desktop?style=for-the-badge&color=2b2d31)](https://github.com/DEVA266/Bitchord-Desktop/releases/tag/v1.0.0)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue?style=for-the-badge)](LICENSE)
 
 <br />
@@ -20,19 +20,48 @@
 
 ---
 
-## Download Here
+## Linux Installation Guide
 
-Ready to listen on Windows? Go straight to the Releases page to grab the latest executable:
+Download **`BitChord_1.0.0_amd64.AppImage`** from the [**GitHub Releases page**](https://github.com/DEVA266/Bitchord-Desktop/releases/tag/v1.0.0).
 
-> **Direct Link:** [**Download Here (GitHub Releases)**](https://github.com/DEVA266/BitChord-Windows/releases)
+### Option 1: Using Your File Manager (No Terminal Needed)
+1. Right-click **`BitChord_1.0.0_amd64.AppImage`** → **Properties** → **Permissions**.
+2. Enable **Allow executing file as program** (or **Is executable** on KDE).
+3. Double-click the `.AppImage` to launch BitChord.
 
-### Which File Should I Install?
+### Option 2: Using the Terminal
+```bash
+chmod +x BitChord_*_amd64.AppImage
+./BitChord_*_amd64.AppImage
+```
 
-| File on Releases Page | Size | Supported Windows OS | Who Should Use This? |
-| --- | --- | --- | --- |
-| **`BitChord_1.0.0_x64-setup.exe`** *(Recommended)* | ~6.0 MB | Windows 10 (64-bit, Build 19041+) & Windows 11 (64-bit) | **Most users.** Installs BitChord normally with Start Menu shortcuts, clean uninstallation via Windows Settings, and automatic WebView2 Runtime setup if needed. |
-| **`BitChord-v1.0.0-windows-portable.exe`** *(saves as `bitchord-windows.exe`)* | ~11.6 MB | Windows 10 (64-bit, updated) & Windows 11 (64-bit) | **Portable / Zero-install users.** Single standalone `.exe` — run directly from any folder or USB drive with no installation required (requires Edge WebView2, pre-installed on Windows 11). |
-| **`Source code (zip)` / `Source code (tar.gz)`** | — | Windows 10 / 11 (for local builds) | **Developers & contributors** who want to audit the code or compile from source. |
+### Distro-Specific Requirements (If It Doesn't Launch on Double-Click)
+Most modern distros run AppImages out of the box. If you see a FUSE error (`dlopen(): error loading libfuse.so.2`) or WebKit error:
+- **Ubuntu 24.04+ / Pop!_OS 24.04 / Linux Mint 22+:**
+  ```bash
+  sudo apt update && sudo apt install -y libfuse2t64
+  ```
+- **Ubuntu 22.04 / Debian 12 / Linux Mint 21:**
+  ```bash
+  sudo apt update && sudo apt install -y libfuse2
+  ```
+- **Fedora:**
+  ```bash
+  sudo dnf install -y fuse fuse-libs
+  ```
+- **Arch Linux / Manjaro / EndeavourOS:**
+  ```bash
+  sudo pacman -S --needed fuse2
+  ```
+- **No FUSE at all (containers / restricted setups):** extract and run directly:
+  ```bash
+  ./BitChord_*_amd64.AppImage --appimage-extract
+  ./squashfs-root/AppRun
+  ```
+
+### Optional: Add BitChord to Your App Menu & Dock
+- Install [**Gear Lever**](https://flathub.org/apps/it.mijorus.gearlever) (Flatpak) or **AppImageLauncher** and open the `.AppImage` with it — it automatically adds BitChord to your Applications menu, pins the icon, and manages updates.
+- All user data, cached tracks, and settings are stored cleanly under `~/.local/share/BitChord`.
 
 ---
 
@@ -57,42 +86,50 @@ Search across artists, albums, playlists, and songs — and switch between YouTu
 
 ## Lossless Audio & External Addon Support
 
-BitChord supports playing **Lossless (16-bit / 44.1 kHz)** and **Hi-Res Lossless (up to 24-bit / 192 kHz FLAC)** audio streams through **external HTTP addon servers**, paired with a native Rust audio engine (`Symphonia` + `Rubato` + `WASAPI`).
+BitChord supports playing **Lossless (16-bit / 44.1 kHz)** and **Hi-Res Lossless (up to 24-bit / 192 kHz FLAC)** audio streams through **external HTTP addon servers**, paired with a native Rust audio engine (`Symphonia` + `Rubato` + `ALSA`).
 
 1. **Connect Any External Addon:** Add your compatible addon server URL in **Settings → Addons**. Enable **Direct Source Stream** to wait for the lossless stream from the very first note, or stream immediately and let BitChord automatically upgrade to the lossless copy mid-track.
 2. **Inspect the Live Audio Pipeline:** Click the **Lossless** / **Hi-Res Lossless** badge on any playing track to view real-time source format, bit depth, sample rate, Rust Symphonia decoding, and bit-exact resampler status.
-3. **Bit-Perfect WASAPI Exclusive Output:** Enable **Bit-Perfect Mode (WASAPI Exclusive)** in **Settings → Audio Quality** to bypass the Windows audio mixer and send audio to your DAC at the track's native sample rate and bit depth.
+3. **Bit-Perfect ALSA Direct Mode:** Enable **Bit-Perfect Mode (ALSA Direct Hardware)** in **Settings → Audio Quality** to bypass the PipeWire/PulseAudio mixer and open the ALSA hardware DAC directly at the track's native sample rate and bit depth (with automatic fallback to shared PipeWire/ALSA mixer if the device is busy).
 
 | External Addon Support (`Settings → Addons`) | Live Audio Pipeline (`Lossless Badge`) |
 | :---: | :---: |
 | ![External Addons Settings](docs/screenshots/addons-lossless.png) | ![Live Audio Pipeline with Hi-Res Lossless Badge](docs/screenshots/audio-pipeline-lossless.png) |
-
-![Windows Bit-Perfect WASAPI Exclusive Audio Settings](docs/screenshots/audio-quality-wasapi.png)
 
 ---
 
 ## Features
 
 - **Hi-Res Lossless External Addons:** Stream FLAC/lossless audio via HTTP addon servers with configurable Track Length Tolerance and quality selectors, plus automatic fallback to YouTube Music.
-- **Native Rust Audio Engine:** Powered by Symphonia lossless decoding, Rubato sample-rate conversion, and Windows WASAPI Shared / Exclusive Bit-Perfect output.
+- **Native Rust Audio Engine:** Powered by Symphonia lossless decoding, Rubato sample-rate conversion, and Linux ALSA / PipeWire Shared & Direct Bit-Perfect output.
 - **Smooth Crossfade & Gapless Playback:** Configurable crossfade blending between tracks with hardware-accurate deck timing.
 - **Dynamic Full-Screen Player & Miniplayer:** Adaptive artwork mesh backdrop, synchronized lyrics via LRCLIB / YouTube Music, Queue management, and interactive Lossless badge telemetry.
-- **Windows Native Integration:** Windows Media Controls (SMTC), hardware media keys, system tray support, and offline track caching/downloads.
-- **Optional Integrations:** Sign in with YouTube Music for personal Home feeds and playlists, or connect Discord Rich Presence / Last.fm.
+- **Linux Native Integration:** MPRIS2 D-Bus media controls (`playerctl`, GNOME, KDE Plasma), hardware media keys, system tray support (`libayatana-appindicator3`), XDG directories (`~/.local/share/BitChord`), and Discord Rich Presence (native, Flatpak, and Snap sockets).
+- **Optional Integrations:** Sign in with YouTube Music for personal Home feeds and playlists, or connect Discord Rich Presence / Google Drive Replay Sync.
 
 ---
 
 ## Building from Source
 
-### Prerequisites
-- **OS:** Windows 10 (Build 19041+) or Windows 11 (64-bit)
+### Prerequisites (Ubuntu / Debian)
+```bash
+sudo apt-get update
+sudo apt-get install -y \
+  libwebkit2gtk-4.1-dev \
+  libayatana-appindicator3-dev \
+  libasound2-dev \
+  librsvg2-dev \
+  libssl-dev \
+  patchelf \
+  xdg-utils \
+  build-essential
+```
 - **Node.js:** `>= 22` and **pnpm** (`12.x` via Corepack)
-- **Rust:** Stable toolchain (`x86_64-pc-windows-msvc`) + Visual Studio C++ Build Tools
-- **Microsoft Edge WebView2 Runtime** (pre-installed on Windows 11 and modern Windows 10)
+- **Rust:** Stable toolchain (`x86_64-unknown-linux-gnu`)
 
 ### Development & Production Commands
 
-```powershell
+```bash
 # Install workspace dependencies
 pnpm install
 
@@ -103,16 +140,16 @@ pnpm tauri:dev
 pnpm typecheck
 pnpm test
 
-# Build the release executable and NSIS Windows installer
-pnpm tauri:build
+# Build the release AppImage
+pnpm tauri build --bundles appimage
 ```
 
 The built artifacts are output under `src-tauri/target/release/`:
-- Standalone executable: `src-tauri/target/release/bitchord-windows.exe`
-- Windows NSIS installer: `src-tauri/target/release/bundle/nsis/BitChord_1.0.0_x64-setup.exe`
+- Standalone binary: `src-tauri/target/release/bitchord-linux`
+- Linux AppImage: `src-tauri/target/release/bundle/appimage/BitChord_1.0.0_amd64.AppImage`
 
 ---
 
 ## License
 
-BitChord for Windows is free, open-source software licensed under the **GNU General Public License v3.0 (GPLv3)**. See [LICENSE](LICENSE).
+BitChord for Linux is free, open-source software licensed under the **GNU General Public License v3.0 (GPLv3)**. See [LICENSE](LICENSE).

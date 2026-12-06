@@ -207,7 +207,7 @@ async fn bridge_call(app: AppHandle, state: State<'_, AppState>, request: Value)
                 Err(e) => err_resp(&id, "internal", e),
             }
         }
-        other => err_resp(&id, "unsupported", format!("{other} is not supported on Windows")),
+        other => err_resp(&id, "unsupported", format!("{other} is not supported on this platform")),
     };
 
     Ok(resp)

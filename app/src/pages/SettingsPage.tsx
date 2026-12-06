@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { ensureAddonsLoaded, useAddons } from '@/addons/store';
 import { config } from '@/config';
+import { desktop } from '@/desktop';
 import { LiquidSwitch } from '@/components/LiquidSwitch';
 import { PageHeader } from '@/components/PageHeader';
 import { PrefetchLink } from '@/components/PrefetchLink';
@@ -133,7 +134,13 @@ export default function SettingsPage() {
                 to="/settings/audio-quality"
                 icon={<Volume2 size={20} />}
                 title="Audio Quality & Output"
-                value={config.desktop ? 'Lossless addons & Bit-Perfect WASAPI' : 'Sources & streaming quality'}
+                value={
+                  config.desktop
+                    ? desktop?.platform === 'linux'
+                      ? 'Lossless addons & Bit-Perfect ALSA'
+                      : 'Lossless addons & Bit-Perfect WASAPI'
+                    : 'Sources & streaming quality'
+                }
               />
               {match('Quality') && (
                 <label className={settingsUi.controlRow}>

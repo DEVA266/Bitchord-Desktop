@@ -77,6 +77,11 @@ pub fn ensure_dirs() -> Result<()> {
     ] {
         fs::create_dir_all(&dir)?;
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(secrets_dir(), fs::Permissions::from_mode(0o700));
+    }
     Ok(())
 }
 
@@ -161,7 +166,14 @@ pub fn read_secret_json<T: for<'de> Deserialize<'de>>(name: &str) -> Option<T> {
 pub fn write_secret_json<T: Serialize>(name: &str, value: &T) -> Result<()> {
     let bytes = serde_json::to_vec(value)?;
     let sealed = dpapi_protect(&bytes)?;
-    atomic_write(&secrets_dir().join(format!("{name}.dpapi")), &sealed)
+    let target = secrets_dir().join(format!("{name}.dpapi"));
+    atomic_write(&target, &sealed)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&target, fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
 }
 
 pub fn delete_secret(name: &str) {
