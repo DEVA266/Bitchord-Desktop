@@ -1,13 +1,13 @@
 [package]
-name = "bitchord-windows"
+name = "bitchord-linux"
 version = "1.0.0"
-description = "Lightweight, open-source BitChord desktop client for Windows 10 & 11"
-authors = ["BitChord Windows Contributors"]
+description = "Lightweight, open-source BitChord desktop client for Linux"
+authors = ["BitChord Linux Contributors"]
 license = "GPL-3.0"
 edition = "2021"
 
 [lib]
-name = "bitchord_windows_lib"
+name = "bitchord_linux_lib"
 crate-type = ["rlib"]
 
 [build-dependencies]
@@ -35,9 +35,13 @@ thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
-wasapi = "0.17"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+alsa = "0.9"
+mpris-server = { version = "0.8", features = ["tokio"] }
 
 [target.'cfg(windows)'.dependencies]
+wasapi = "0.17"
 windows = { version = "0.58", features = [
   "Foundation",
   "Media",

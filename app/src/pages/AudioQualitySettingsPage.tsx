@@ -88,7 +88,9 @@ export default function AudioQualitySettingsPage() {
 
         {config.desktop && desktop?.audio && (
           <>
-            <h2 className={settingsUi.sectionHeader}>Windows Audio Output</h2>
+            <h2 className={settingsUi.sectionHeader}>
+              {desktop.platform === 'linux' ? 'Linux Audio Output' : 'Windows Audio Output'}
+            </h2>
             <section className={settingsUi.group}>
               <label className={settingsUi.controlRow}>
                 <span className={settingsUi.rowIcon} aria-hidden="true">
@@ -107,8 +109,16 @@ export default function AudioQualitySettingsPage() {
                 />
               </label>
               <Toggle
-                label="Bit-Perfect Mode (WASAPI Exclusive)"
-                detail="Bypass the Windows audio mixer in Exclusive Mode so lossless & hi-res tracks play bit-exact at native sample rate and bit depth. Applied when the next track loads."
+                label={
+                  desktop.platform === 'linux'
+                    ? 'Bit-Perfect Mode (ALSA Direct Hardware)'
+                    : 'Bit-Perfect Mode (WASAPI Exclusive)'
+                }
+                detail={
+                  desktop.platform === 'linux'
+                    ? 'Open the ALSA hardware DAC directly so lossless & hi-res tracks play bit-exact at native sample rate and bit depth (falls back to PipeWire/ALSA shared mixer if busy). Applied when the next track loads.'
+                    : 'Bypass the Windows audio mixer in Exclusive Mode so lossless & hi-res tracks play bit-exact at native sample rate and bit depth. Applied when the next track loads.'
+                }
                 icon={<AudioLines size={18} />}
                 checked={desktopSettings?.bitPerfect ?? false}
                 onChange={(bitPerfect) => setDesktopSettings.mutate({ bitPerfect })}

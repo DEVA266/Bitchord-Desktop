@@ -175,6 +175,17 @@ function normalizeWindowState(raw: unknown): {
   };
 }
 
+function detectDesktopPlatform(): string {
+  if (typeof navigator === 'undefined') return 'linux';
+  const ua = navigator.userAgent.toLowerCase();
+  const navWithUad = navigator as Navigator & { userAgentData?: { platform?: string } };
+  const plat = (navWithUad.userAgentData?.platform ?? navigator.platform ?? '').toLowerCase();
+  if (plat.includes('win') || ua.includes('windows')) return 'win32';
+  if (plat.includes('mac') || ua.includes('macintosh')) return 'darwin';
+  if (plat.includes('linux') || ua.includes('linux') || ua.includes('x11')) return 'linux';
+  return 'linux';
+}
+
 function installTauriBridge(): void {
   if (typeof window === 'undefined' || !isTauriRuntime()) return;
 
@@ -270,7 +281,7 @@ function installTauriBridge(): void {
   w.bitchordDesktop = {
     ...existing,
     isDesktop: true,
-    platform: 'win32',
+    platform: detectDesktopPlatform(),
     runtime: 'tauri',
 
     yt: {

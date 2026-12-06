@@ -108,7 +108,7 @@ export default function ReplayPage() {
           <section className={settingsUi.group}>
             <div className={settingsUi.integrationPlain}>
               <span className={settingsUi.integrationName}>
-                Replay stats and Google Drive sync are available in the BitChord Windows app.
+                Replay stats and Google Drive sync are available in the BitChord Desktop app.
               </span>
             </div>
           </section>

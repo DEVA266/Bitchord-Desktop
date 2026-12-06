@@ -337,11 +337,44 @@ struct DriveFile {
     app_properties: Option<HashMap<String, String>>,
 }
 
+fn desktop_version_name() -> String {
+    let os_tag = if cfg!(target_os = "linux") {
+        "linux"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "windows"
+    };
+    format!("{}-{os_tag}", env!("CARGO_PKG_VERSION"))
+}
+
+fn is_desktop_backup_version(version_name: &str) -> bool {
+    version_name.ends_with("-windows")
+        || version_name.ends_with("-linux")
+        || version_name.ends_with("-macos")
+}
+
 fn default_pc_name() -> String {
-    std::env::var("COMPUTERNAME")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "Windows PC".to_string())
+    #[cfg(windows)]
+    {
+        std::env::var("COMPUTERNAME")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "Windows PC".to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var("HOSTNAME")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                std::fs::read_to_string("/etc/hostname")
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_else(|| "Linux PC".to_string())
+    }
 }
 
 fn now_ms() -> i64 {
@@ -767,7 +800,7 @@ impl StatsAndSyncService {
         let file = BackupFile {
             app: "bitchord".to_string(),
             version: 1,
-            version_name: format!("{}-windows", env!("CARGO_PKG_VERSION")),
+            version_name: desktop_version_name(),
             exported_at: chrono::Utc::now().to_rfc3339(),
             settings: HashMap::new(),
             listening,
@@ -785,7 +818,7 @@ impl StatsAndSyncService {
             return Err("That backup was written by a newer version of BitChord".to_string());
         }
         let _guard = self.stats_lock.lock();
-        if file.version_name.ends_with("-windows") {
+        if is_desktop_backup_version(&file.version_name) {
             clear_own_buckets();
             for b in &file.listening {
                 write_own_bucket(b).map_err(|e| e.to_string())?;
@@ -824,7 +857,7 @@ impl StatsAndSyncService {
         if phone_file.version > 1 {
             return Err("That backup was written by a newer version of BitChord".to_string());
         }
-        if phone_file.version_name.ends_with("-windows") {
+        if is_desktop_backup_version(&phone_file.version_name) {
             return Err("Please select your Android phone's exported bitchord-backup-*.json file.".to_string());
         }
 
@@ -907,7 +940,7 @@ impl StatsAndSyncService {
         for (_, p) in candidates {
             if let Ok(raw) = fs::read_to_string(&p) {
                 if let Ok(parsed) = serde_json::from_str::<BackupFile>(&raw) {
-                    if parsed.app == "bitchord" && !parsed.version_name.ends_with("-windows") {
+                    if parsed.app == "bitchord" && !is_desktop_backup_version(&parsed.version_name) {
                         return self.merge_pc_into_phone_backup(&raw, full_history, Some(folder_path));
                     }
                 }
@@ -922,19 +955,38 @@ impl StatsAndSyncService {
     pub fn detect_sync_folders(&self) -> Vec<String> {
         let mut candidates = Vec::new();
         if let Some(home) = dirs::home_dir() {
-            for rel in [
+            #[cfg(windows)]
+            let rels = [
                 "Google Drive\\My Drive",
                 "My Drive",
                 "Google Drive",
                 "OneDrive",
                 "Downloads",
-            ] {
+            ];
+            #[cfg(not(windows))]
+            let rels = [
+                "Google Drive/My Drive",
+                "My Drive",
+                "Google Drive",
+                "OneDrive",
+                "Dropbox",
+                "Nextcloud",
+                "Downloads",
+            ];
+            for rel in rels {
                 let p = home.join(rel);
                 if p.is_dir() {
                     candidates.push(p.to_string_lossy().into_owned());
                 }
             }
         }
+        #[cfg(not(windows))]
+        if let Some(dl) = dirs::download_dir() {
+            if dl.is_dir() {
+                candidates.push(dl.to_string_lossy().into_owned());
+            }
+        }
+        #[cfg(windows)]
         for letter in ['G', 'D', 'E'] {
             let drive = std::path::PathBuf::from(format!("{letter}:\\My Drive"));
             if drive.is_dir() {
@@ -984,7 +1036,7 @@ impl StatsAndSyncService {
             name: dev_name,
             owner_install: cfg.install_id.clone(),
             updated_at: now,
-            version_name: format!("{}-windows", env!("CARGO_PKG_VERSION")),
+            version_name: desktop_version_name(),
             months: month_hashes,
             settings: HashMap::new(),
         };
@@ -1052,7 +1104,7 @@ impl StatsAndSyncService {
                 if name_lower.starts_with("bitchord-backup") && name_lower.ends_with(".json") {
                     if let Ok(raw) = fs::read_to_string(&p) {
                         if let Ok(file) = serde_json::from_str::<BackupFile>(&raw) {
-                            if file.app == "bitchord" && !file.version_name.ends_with("-windows") {
+                            if file.app == "bitchord" && !is_desktop_backup_version(&file.version_name) {
                                 let peer_id = "android-backup";
                                 let label = format!(
                                     "Android Phone ({})",
@@ -1541,7 +1593,7 @@ impl StatsAndSyncService {
                 name: cfg.device_name.clone(),
                 owner_install: cfg.install_id.clone(),
                 updated_at: now_ms(),
-                version_name: format!("{}-windows", env!("CARGO_PKG_VERSION")),
+                version_name: desktop_version_name(),
                 months: hashes,
                 settings: HashMap::new(),
             };
@@ -1903,7 +1955,25 @@ pub fn open_external_url_in_browser(url: &str) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        let _ = parsed;
+        use std::process::{Command, Stdio};
+        let url_str = parsed.as_str();
+        let launched = Command::new("xdg-open")
+            .arg(url_str)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .or_else(|_| {
+                Command::new("gio")
+                    .args(["open", url_str])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+            });
+        if let Err(e) = launched {
+            return Err(format!("Failed opening default browser: {e}"));
+        }
     }
     Ok(())
 }
