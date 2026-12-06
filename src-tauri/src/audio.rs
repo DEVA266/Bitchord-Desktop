@@ -835,7 +835,7 @@ struct BackendOutput {
     device_id: u32,
     out_channels: usize,
     hog_claimed: bool,
-    audio_unit: AudioUnit,
+    audio_unit: Mutex<AudioUnit>,
     alive_listener: Box<AliveListener>,
     shared_q: Arc<Mutex<VecDeque<f32>>>,
     cb_paused: Arc<AtomicBool>,
@@ -847,7 +847,7 @@ struct BackendOutput {
 #[cfg(target_os = "macos")]
 impl Drop for BackendOutput {
     fn drop(&mut self) {
-        let _ = self.audio_unit.stop();
+        let _ = self.audio_unit.lock().stop();
         if self.hog_claimed {
             let my_pid = std::process::id() as i32;
             if get_hogging_pid(self.device_id).ok() == Some(my_pid) {
@@ -1775,7 +1775,7 @@ fn open_backend(
             device_id: dev_id,
             out_channels,
             hog_claimed,
-            audio_unit,
+            audio_unit: Mutex::new(audio_unit),
             alive_listener,
             shared_q,
             cb_paused,
@@ -1797,6 +1797,7 @@ fn open_backend(
 fn backend_start(b: &BackendOutput) -> Result<(), String> {
     b.cb_paused.store(false, Ordering::SeqCst);
     b.audio_unit
+        .lock()
         .start()
         .map_err(|e| format!("CoreAudio start stream failed: {e:?}"))
 }
@@ -1804,7 +1805,7 @@ fn backend_start(b: &BackendOutput) -> Result<(), String> {
 #[cfg(target_os = "macos")]
 fn backend_stop(b: &BackendOutput) {
     b.cb_paused.store(true, Ordering::SeqCst);
-    let _ = b.audio_unit.stop();
+    let _ = b.audio_unit.lock().stop();
 }
 
 #[cfg(target_os = "macos")]

@@ -474,11 +474,6 @@ impl YtService {
             _ => reqwest::Method::GET,
         };
 
-        let ua = if cfg!(target_os = "linux") {
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-        } else {
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-        };
         let mut req = self
             .http
             .request(m, parsed)
@@ -679,11 +674,6 @@ impl YtService {
         let yt_load = Arc::clone(self);
         let app_load = app.clone();
 
-        let ua = if cfg!(target_os = "linux") {
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-        } else {
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-        };
         let win = WebviewWindowBuilder::new(app, "yt-signin", WebviewUrl::External(parsed))
             .title("Sign in with Google · BitChord")
             .inner_size(520.0, 760.0)
