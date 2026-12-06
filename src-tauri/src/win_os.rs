@@ -1,0 +1,232 @@
+use parking_lot::Mutex;
+use std::sync::Arc;
+use tauri::image::Image;
+use tauri::menu::{MenuBuilder, MenuItemBuilder};
+use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+
+use crate::storage::load_desktop_settings;
+
+#[cfg(windows)]
+use windows::core::HSTRING;
+#[cfg(windows)]
+use windows::Foundation::TypedEventHandler;
+#[cfg(windows)]
+use windows::Media::Playback::MediaPlayer;
+#[cfg(windows)]
+use windows::Media::{
+    MediaPlaybackStatus, MediaPlaybackType, SystemMediaTransportControls,
+    SystemMediaTransportControlsButton, SystemMediaTransportControlsButtonPressedEventArgs,
+};
+#[cfg(windows)]
+use windows::Storage::Streams::RandomAccessStreamReference;
+#[cfg(windows)]
+use windows::Win32::Foundation::HWND;
+#[cfg(windows)]
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
+
+pub fn apply_window_backdrop(window: &WebviewWindow) {
+    #[cfg(windows)]
+    {
+        if let Ok(hwnd_raw) = window.hwnd() {
+            let hwnd = HWND(hwnd_raw.0 as _);
+            unsafe {
+                // Dark immersive titlebar support (Windows 10 20H1+ & Windows 11)
+                let dark: i32 = 1;
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWINDOWATTRIBUTE(20),
+                    &dark as *const i32 as *const _,
+                    std::mem::size_of::<i32>() as u32,
+                );
+                // Windows 11 Mica Alt / Transient backdrop (ignored gracefully on Windows 10)
+                let backdrop: i32 = 2; // DWMSBT_MAINWINDOW (Mica)
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWINDOWATTRIBUTE(38),
+                    &backdrop as *const i32 as *const _,
+                    std::mem::size_of::<i32>() as u32,
+                );
+            }
+        }
+    }
+    let _ = window;
+}
+
+pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+    let show = MenuItemBuilder::with_id("show", "Show BitChord").build(app)?;
+    let play_pause = MenuItemBuilder::with_id("play_pause", "Play / Pause").build(app)?;
+    let next = MenuItemBuilder::with_id("next", "Next Track").build(app)?;
+    let prev = MenuItemBuilder::with_id("prev", "Previous Track").build(app)?;
+    let quit = MenuItemBuilder::with_id("quit", "Quit BitChord").build(app)?;
+
+    let menu = MenuBuilder::new(app)
+        .item(&show)
+        .separator()
+        .item(&play_pause)
+        .item(&next)
+        .item(&prev)
+        .separator()
+        .item(&quit)
+        .build()?;
+
+    let icon = Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
+    TrayIconBuilder::with_id("main-tray")
+        .icon(icon)
+        .tooltip("BitChord")
+        .menu(&menu)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "show" => {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.show();
+                    let _ = w.unminimize();
+                    let _ = w.set_focus();
+                }
+            }
+            "play_pause" => {
+                let _ = app.emit("bitchord-playback:thumbar-action", "togglePlay");
+            }
+            "next" => {
+                let _ = app.emit("bitchord-playback:thumbar-action", "next");
+            }
+            "prev" => {
+                let _ = app.emit("bitchord-playback:thumbar-action", "previous");
+            }
+            "quit" => {
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                ..
+            } = event
+            {
+                let app = tray.app_handle();
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.show();
+                    let _ = w.unminimize();
+                    let _ = w.set_focus();
+                }
+            }
+        })
+        .build(app)?;
+
+    Ok(())
+}
+
+pub fn handle_close_request(window: &WebviewWindow) -> bool {
+    if window.label() != "main" {
+        return false;
+    }
+    let settings = load_desktop_settings();
+    if settings.close_to_tray {
+        let _ = window.hide();
+        true
+    } else {
+        false
+    }
+}
+
+pub struct SmtcController {
+    #[cfg(windows)]
+    controls: Arc<Mutex<Option<(MediaPlayer, SystemMediaTransportControls)>>>,
+    #[cfg(not(windows))]
+    _phantom: (),
+}
+
+impl SmtcController {
+    pub fn new(app: AppHandle) -> Self {
+        #[cfg(windows)]
+        {
+            let controls = Arc::new(Mutex::new(None));
+            let controls_clone = Arc::clone(&controls);
+            std::thread::spawn(move || {
+                if let Ok(player) = MediaPlayer::new() {
+                    let _ = player.CommandManager().map(|cm| cm.SetIsEnabled(false));
+                    if let Ok(smtc) = player.SystemMediaTransportControls() {
+                        let _ = smtc.SetIsEnabled(true);
+                        let _ = smtc.SetIsPlayEnabled(true);
+                        let _ = smtc.SetIsPauseEnabled(true);
+                        let _ = smtc.SetIsNextEnabled(true);
+                        let _ = smtc.SetIsPreviousEnabled(true);
+                        let app_ev = app.clone();
+                        let handler = TypedEventHandler::<
+                            SystemMediaTransportControls,
+                            SystemMediaTransportControlsButtonPressedEventArgs,
+                        >::new(move |_, args| {
+                            if let Some(args) = args {
+                                if let Ok(btn) = args.Button() {
+                                    let action = match btn {
+                                        SystemMediaTransportControlsButton::Play
+                                        | SystemMediaTransportControlsButton::Pause => Some("togglePlay"),
+                                        SystemMediaTransportControlsButton::Next => Some("next"),
+                                        SystemMediaTransportControlsButton::Previous => Some("previous"),
+                                        _ => None,
+                                    };
+                                    if let Some(act) = action {
+                                        let _ = app_ev.emit("bitchord-playback:thumbar-action", act);
+                                    }
+                                }
+                            }
+                            Ok(())
+                        });
+                        let _ = smtc.ButtonPressed(&handler);
+                        *controls_clone.lock() = Some((player, smtc));
+                    }
+                }
+            });
+            Self { controls }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = app;
+            Self { _phantom: () }
+        }
+    }
+
+    pub fn update(
+        &self,
+        title: &str,
+        artist: &str,
+        album: Option<&str>,
+        artwork_url: Option<&str>,
+        playing: bool,
+    ) {
+        #[cfg(windows)]
+        {
+            let guard = self.controls.lock();
+            if let Some((_, ref smtc)) = *guard {
+                let status = if playing {
+                    MediaPlaybackStatus::Playing
+                } else {
+                    MediaPlaybackStatus::Paused
+                };
+                let _ = smtc.SetPlaybackStatus(status);
+                if let Ok(updater) = smtc.DisplayUpdater() {
+                    let _ = updater.SetType(MediaPlaybackType::Music);
+                    if let Ok(props) = updater.MusicProperties() {
+                        let _ = props.SetTitle(&HSTRING::from(title));
+                        let _ = props.SetArtist(&HSTRING::from(artist));
+                        if let Some(alb) = album {
+                            let _ = props.SetAlbumTitle(&HSTRING::from(alb));
+                        }
+                    }
+                    if let Some(art) = artwork_url {
+                        if let Ok(uri) = windows::Foundation::Uri::CreateUri(&HSTRING::from(art)) {
+                            if let Ok(stream_ref) = RandomAccessStreamReference::CreateFromUri(&uri) {
+                                let _ = updater.SetThumbnail(&stream_ref);
+                            }
+                        }
+                    }
+                    let _ = updater.Update();
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (title, artist, album, artwork_url, playing);
+        }
+    }
+}
