@@ -1872,7 +1872,6 @@ fn backend_write_samples(s: &mut ActiveSession, write_frames: usize) -> Result<(
     s.frames_written += write_frames as u64;
     Ok(())
 }
-}
 
 #[allow(clippy::too_many_arguments)]
 fn open_session(
