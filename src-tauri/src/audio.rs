@@ -8,7 +8,7 @@ use std::fs::{self, File};
 use std::io::{Cursor, Write};
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -22,7 +22,20 @@ use symphonia::core::probe::Hint;
 use symphonia::core::units::{Time, TimeBase};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::oneshot;
+#[cfg(windows)]
 use wasapi::{Device, DeviceCollection, Direction, SampleType, ShareMode, StreamMode, WaveFormat};
+#[cfg(target_os = "macos")]
+use coreaudio::audio_unit::audio_format::LinearPcmFlags;
+#[cfg(target_os = "macos")]
+use coreaudio::audio_unit::macos_helpers::{
+    audio_unit_from_device_id, get_audio_device_ids_for_scope, get_audio_device_supports_scope,
+    get_available_sample_rates, get_default_device_id, get_device_name, get_hogging_pid,
+    set_device_sample_rate, toggle_hog_mode, AliveListener,
+};
+#[cfg(target_os = "macos")]
+use coreaudio::audio_unit::render_callback::{self, data};
+#[cfg(target_os = "macos")]
+use coreaudio::audio_unit::{AudioUnit, Element, SampleFormat, Scope, StreamFormat};
 
 use crate::storage::{audio_cache_dir, load_desktop_settings};
 
@@ -123,7 +136,11 @@ impl AudioEngine {
         let st_clone = Arc::clone(&state);
         let gen_clone = Arc::clone(&generation);
         std::thread::Builder::new()
-            .name("bitchord-wasapi-audio".to_string())
+            .name(if cfg!(target_os = "macos") {
+                "bitchord-coreaudio".to_string()
+            } else {
+                "bitchord-wasapi-audio".to_string()
+            })
             .spawn(move || audio_worker(app, cmd_rx, st_clone, gen_clone))
             .expect("spawn audio worker");
 
@@ -138,7 +155,7 @@ impl AudioEngine {
     }
 
     pub fn list_devices(&self) -> Vec<AudioDeviceInfo> {
-        list_wasapi_devices()
+        list_output_devices()
     }
 
     pub fn get_state(&self) -> AudioPlaybackState {
@@ -300,11 +317,16 @@ impl AudioEngine {
     }
 
     async fn fetch_reference_prefix(&self, url: &str) -> Option<Vec<u8>> {
+        let user_agent = if cfg!(target_os = "macos") {
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        } else {
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        };
         let resp = self
             .http
             .get(url)
             .header("Range", "bytes=0-870399")
-            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+            .header("User-Agent", user_agent)
             .timeout(Duration::from_millis(3500))
             .send()
             .await
@@ -527,9 +549,10 @@ fn guess_ext(url: &str, codec_hint: Option<&str>) -> Option<String> {
 }
 
 fn find_ffmpeg() -> Option<PathBuf> {
+    let bin_name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let bundled = dir.join("ffmpeg.exe");
+            let bundled = dir.join(bin_name);
             if bundled.exists() {
                 return Some(bundled);
             }
@@ -537,15 +560,31 @@ fn find_ffmpeg() -> Option<PathBuf> {
     }
     if let Ok(path) = std::env::var("PATH") {
         for dir in std::env::split_paths(&path) {
-            let cand = dir.join("ffmpeg.exe");
+            let cand = dir.join(bin_name);
             if cand.exists() {
                 return Some(cand);
             }
         }
     }
-    let fallback = PathBuf::from(r"C:\yt-dlp\ffmpeg.exe");
-    if fallback.exists() {
-        return Some(fallback);
+    #[cfg(windows)]
+    {
+        let fallback = PathBuf::from(r"C:\yt-dlp\ffmpeg.exe");
+        if fallback.exists() {
+            return Some(fallback);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        for candidate in [
+            "/opt/homebrew/bin/ffmpeg",
+            "/usr/local/bin/ffmpeg",
+            "/opt/local/bin/ffmpeg",
+        ] {
+            let path = PathBuf::from(candidate);
+            if path.exists() {
+                return Some(path);
+            }
+        }
     }
     None
 }
@@ -597,7 +636,8 @@ fn prune_cache_if_needed(cache: &PathBuf) {
     }
 }
 
-pub fn list_wasapi_devices() -> Vec<AudioDeviceInfo> {
+#[cfg(windows)]
+pub fn list_output_devices() -> Vec<AudioDeviceInfo> {
     let _ = wasapi::initialize_mta();
     let default_id = wasapi::get_default_device(&Direction::Render)
         .ok()
@@ -622,6 +662,33 @@ pub fn list_wasapi_devices() -> Vec<AudioDeviceInfo> {
     list
 }
 
+#[cfg(target_os = "macos")]
+pub fn list_output_devices() -> Vec<AudioDeviceInfo> {
+    let default_id = get_default_device_id(false);
+    let mut list = Vec::new();
+    if let Ok(ids) = get_audio_device_ids_for_scope(Scope::Output) {
+        for id in ids {
+            if !get_audio_device_supports_scope(id, Scope::Output).unwrap_or(false) {
+                continue;
+            }
+            let name = get_device_name(id).unwrap_or_else(|_| format!("Audio Device {id}"));
+            let is_default = default_id == Some(id);
+            list.push(AudioDeviceInfo {
+                id: format!("{id}:{name}"),
+                name,
+                is_default,
+            });
+        }
+    }
+    list
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn list_output_devices() -> Vec<AudioDeviceInfo> {
+    Vec::new()
+}
+
+#[cfg(windows)]
 fn resolve_device(device_id: Option<&str>) -> Result<Device, String> {
     let _ = wasapi::initialize_mta();
     if let Some(wanted) = device_id {
@@ -642,6 +709,74 @@ fn resolve_device(device_id: Option<&str>) -> Result<Device, String> {
     wasapi::get_default_device(&Direction::Render).map_err(|e| format!("No default Windows audio device: {e}"))
 }
 
+#[cfg(target_os = "macos")]
+fn resolve_coreaudio_device(device_id: Option<&str>) -> Result<u32, String> {
+    if let Some(wanted) = device_id {
+        if !wanted.is_empty() && wanted != "default" {
+            if let Ok(ids) = get_audio_device_ids_for_scope(Scope::Output) {
+                let wanted_name = wanted.split_once(':').map(|(_, n)| n).unwrap_or(wanted);
+                for &id in &ids {
+                    if !get_audio_device_supports_scope(id, Scope::Output).unwrap_or(false) {
+                        continue;
+                    }
+                    let name = get_device_name(id).unwrap_or_default();
+                    let composite = format!("{id}:{name}");
+                    if composite == wanted || id.to_string() == wanted {
+                        return Ok(id);
+                    }
+                }
+                for &id in &ids {
+                    if !get_audio_device_supports_scope(id, Scope::Output).unwrap_or(false) {
+                        continue;
+                    }
+                    if get_device_name(id).ok().as_deref() == Some(wanted_name) {
+                        return Ok(id);
+                    }
+                }
+            }
+        }
+    }
+    get_default_device_id(false).ok_or_else(|| "No default macOS audio output device".to_string())
+}
+
+#[cfg(windows)]
+struct OutputBackend {
+    audio_client: wasapi::AudioClient,
+    render_client: wasapi::AudioRenderClient,
+    event_handle: wasapi::Handle,
+    out_bits: u32,
+    out_float: bool,
+    exclusive: bool,
+    frames_written: u64,
+}
+
+#[cfg(target_os = "macos")]
+struct OutputBackend {
+    device_id: u32,
+    hog_claimed: bool,
+    audio_unit: AudioUnit,
+    alive_listener: Box<AliveListener>,
+    shared_q: Arc<Mutex<VecDeque<f32>>>,
+    cb_paused: Arc<AtomicBool>,
+    cb_muted: Arc<AtomicBool>,
+    cb_volume_bits: Arc<AtomicU32>,
+    cb_frames_played: Arc<AtomicU64>,
+    eof_reached: bool,
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for OutputBackend {
+    fn drop(&mut self) {
+        let _ = self.audio_unit.stop();
+        if self.hog_claimed {
+            let my_pid = std::process::id() as i32;
+            if get_hogging_pid(self.device_id).ok() == Some(my_pid) {
+                let _ = toggle_hog_mode(self.device_id);
+            }
+        }
+    }
+}
+
 struct ActiveSession {
     #[allow(dead_code)]
     generation: u64,
@@ -652,19 +787,13 @@ struct ActiveSession {
     src_channels: usize,
     time_base: Option<TimeBase>,
     duration_sec: f64,
-    audio_client: wasapi::AudioClient,
-    render_client: wasapi::AudioRenderClient,
-    event_handle: wasapi::Handle,
+    output: OutputBackend,
     out_rate: u32,
     out_channels: usize,
-    out_bits: u32,
-    out_float: bool,
-    exclusive: bool,
     resampler: Option<FftFixedInOut<f32>>,
     resample_in: Vec<Vec<f32>>,
     pcm_queue: VecDeque<f32>,
     paused: bool,
-    frames_written: u64,
     seek_base_sec: f64,
     volume: f32,
     muted: bool,
@@ -689,19 +818,20 @@ fn audio_worker(
     shared: Arc<Mutex<AudioPlaybackState>>,
     latest_gen: Arc<AtomicU64>,
 ) {
+    #[cfg(windows)]
     let _ = wasapi::initialize_mta();
     let mut session: Option<ActiveSession> = None;
     let mut last_emit = Instant::now();
 
     loop {
-        // Drain pending commands; wake immediately when paused and a command arrives.
+        // Drain pending commands; wake immediately when paused or on macOS pump interval.
         let mut commands = Vec::new();
         if session.is_none() {
             match rx.recv() {
                 Ok(c) => commands.push(c),
                 Err(_) => break,
             }
-        } else if session.as_ref().is_some_and(|s| s.paused) {
+        } else if cfg!(target_os = "macos") || session.as_ref().is_some_and(|s| s.paused) {
             if let Ok(c) = rx.recv_timeout(Duration::from_millis(12)) {
                 commands.push(c);
             }
@@ -726,8 +856,8 @@ fn audio_worker(
                     if latest_gen.load(Ordering::SeqCst) != generation {
                         continue;
                     }
-                    if let Some(old) = session.take() {
-                        let _ = old.audio_client.stop_stream();
+                    if let Some(mut old) = session.take() {
+                        stop_session_output(&mut old);
                     }
                     match open_session(
                         generation,
@@ -771,10 +901,8 @@ fn audio_worker(
                 EngineCmd::SetPaused { paused, ack } => {
                     if let Some(ref mut s) = session {
                         s.paused = paused;
-                        if paused {
-                            let _ = s.audio_client.stop_stream();
-                        } else {
-                            let _ = s.audio_client.start_stream();
+                        set_session_output_paused(s, paused);
+                        if !paused {
                             last_emit = Instant::now();
                         }
                         let snap = {
@@ -793,8 +921,7 @@ fn audio_worker(
                 }
                 EngineCmd::Seek { seconds, ack } => {
                     if let Some(ref mut s) = session {
-                        let _ = s.audio_client.stop_stream();
-                        let _ = s.audio_client.reset_stream();
+                        reset_output_for_seek(s);
                         let landed = seek_session_accurate(s, seconds);
                         let snap = {
                             let mut st = shared.lock();
@@ -802,7 +929,7 @@ fn audio_worker(
                             st.clone()
                         };
                         if !s.paused {
-                            let _ = s.audio_client.start_stream();
+                            start_session_output(s);
                             last_emit = Instant::now();
                         }
                         let _ = app.emit("audio:state", snap.clone());
@@ -816,16 +943,18 @@ fn audio_worker(
                 EngineCmd::SetVolume(vol) => {
                     if let Some(ref mut s) = session {
                         s.volume = vol;
+                        sync_output_volume_mute(s);
                     }
                 }
                 EngineCmd::SetMuted(muted) => {
                     if let Some(ref mut s) = session {
                         s.muted = muted;
+                        sync_output_volume_mute(s);
                     }
                 }
                 EngineCmd::Stop => {
-                    if let Some(old) = session.take() {
-                        let _ = old.audio_client.stop_stream();
+                    if let Some(mut old) = session.take() {
+                        stop_session_output(&mut old);
                     }
                     let _ = app.emit("audio:state", shared.lock().clone());
                 }
@@ -836,7 +965,7 @@ fn audio_worker(
             if s.paused {
                 continue;
             }
-            if s.event_handle.wait_for_event(100).is_err() {
+            if !wait_for_output_ready(s) {
                 continue;
             }
             match pump_audio_frames(s) {
@@ -850,7 +979,7 @@ fn audio_worker(
                 }
                 Ok(false) => {
                     // End of stream
-                    let _ = s.audio_client.stop_stream();
+                    stop_session_output(s);
                     let dur = s.duration_sec;
                     session = None;
                     {
@@ -861,7 +990,7 @@ fn audio_worker(
                     let _ = app.emit("audio:state", shared.lock().clone());
                 }
                 Err(err) => {
-                    let _ = s.audio_client.stop_stream();
+                    stop_session_output(s);
                     session = None;
                     {
                         let mut st = shared.lock();
@@ -873,6 +1002,99 @@ fn audio_worker(
             }
         }
     }
+}
+
+#[cfg(windows)]
+fn stop_session_output(s: &mut ActiveSession) {
+    let _ = s.output.audio_client.stop_stream();
+}
+
+#[cfg(target_os = "macos")]
+fn stop_session_output(s: &mut ActiveSession) {
+    s.output.cb_paused.store(true, Ordering::SeqCst);
+    let _ = s.output.audio_unit.stop();
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn stop_session_output(_s: &mut ActiveSession) {}
+
+#[cfg(windows)]
+fn start_session_output(s: &mut ActiveSession) {
+    let _ = s.output.audio_client.start_stream();
+}
+
+#[cfg(target_os = "macos")]
+fn start_session_output(s: &mut ActiveSession) {
+    s.output.cb_paused.store(false, Ordering::SeqCst);
+    let _ = s.output.audio_unit.start();
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn start_session_output(_s: &mut ActiveSession) {}
+
+#[cfg(windows)]
+fn set_session_output_paused(s: &mut ActiveSession, paused: bool) {
+    if paused {
+        let _ = s.output.audio_client.stop_stream();
+    } else {
+        let _ = s.output.audio_client.start_stream();
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn set_session_output_paused(s: &mut ActiveSession, paused: bool) {
+    s.output.cb_paused.store(paused, Ordering::SeqCst);
+    if paused {
+        let _ = s.output.audio_unit.stop();
+    } else {
+        let _ = s.output.audio_unit.start();
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn set_session_output_paused(_s: &mut ActiveSession, _paused: bool) {}
+
+#[cfg(windows)]
+fn reset_output_for_seek(s: &mut ActiveSession) {
+    let _ = s.output.audio_client.stop_stream();
+    let _ = s.output.audio_client.reset_stream();
+    s.output.frames_written = 0;
+}
+
+#[cfg(target_os = "macos")]
+fn reset_output_for_seek(s: &mut ActiveSession) {
+    s.output.cb_paused.store(true, Ordering::SeqCst);
+    let _ = s.output.audio_unit.stop();
+    s.output.shared_q.lock().clear();
+    s.output.cb_frames_played.store(0, Ordering::SeqCst);
+    s.output.eof_reached = false;
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn reset_output_for_seek(_s: &mut ActiveSession) {}
+
+#[cfg(target_os = "macos")]
+fn sync_output_volume_mute(s: &mut ActiveSession) {
+    s.output.cb_volume_bits.store(s.volume.to_bits(), Ordering::Relaxed);
+    s.output.cb_muted.store(s.muted, Ordering::Relaxed);
+}
+
+#[cfg(not(target_os = "macos"))]
+fn sync_output_volume_mute(_s: &mut ActiveSession) {}
+
+#[cfg(windows)]
+fn wait_for_output_ready(s: &mut ActiveSession) -> bool {
+    s.output.event_handle.wait_for_event(100).is_ok()
+}
+
+#[cfg(target_os = "macos")]
+fn wait_for_output_ready(_s: &mut ActiveSession) -> bool {
+    true
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn wait_for_output_ready(_s: &mut ActiveSession) -> bool {
+    false
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -929,91 +1151,248 @@ fn open_session(
         .make(params, &DecoderOptions::default())
         .map_err(|e| format!("Audio codec init failed: {e}"))?;
 
-    let device = resolve_device(device_id)?;
-    let device_name = device.get_friendlyname().unwrap_or_else(|_| "Windows Output".to_string());
-    let mut audio_client = device
-        .get_iaudioclient()
-        .map_err(|e| format!("WASAPI client init failed: {e}"))?;
+    let st_snap = shared.lock().clone();
 
-    let mix_fmt = audio_client
-        .get_mixformat()
-        .map_err(|e| format!("WASAPI mix format error: {e}"))?;
+    #[cfg(windows)]
+    let (output, out_rate, out_channels, device_name, mode_label, used_exclusive, out_bits) = {
+        let device = resolve_device(device_id)?;
+        let device_name = device.get_friendlyname().unwrap_or_else(|_| "Windows Output".to_string());
+        let mut audio_client = device
+            .get_iaudioclient()
+            .map_err(|e| format!("WASAPI client init failed: {e}"))?;
 
-    let mut used_exclusive = false;
-    let mut out_fmt = mix_fmt.clone();
-    let mut mode_label = "WASAPI Shared".to_string();
+        let mix_fmt = audio_client
+            .get_mixformat()
+            .map_err(|e| format!("WASAPI mix format error: {e}"))?;
 
-    if bit_perfect {
-        let try_bits = if bit_depth >= 24 { 24 } else { 16 };
-        let store_bits = if try_bits == 24 { 32 } else { 16 };
-        let desired = WaveFormat::new(
-            store_bits,
-            try_bits,
-            &SampleType::Int,
-            sample_rate as usize,
-            channels,
-            None,
-        );
-        if audio_client.is_supported(&desired, &ShareMode::Exclusive).is_ok() {
-            let (def_period, _) = audio_client
-                .get_device_period()
-                .unwrap_or((100_000, 100_000));
-            if audio_client
-                .initialize_client(
-                    &desired,
-                    &Direction::Render,
-                    &StreamMode::EventsExclusive { period_hns: def_period },
-                )
-                .is_ok()
-            {
-                used_exclusive = true;
-                out_fmt = desired;
-                mode_label = "WASAPI Exclusive (Bit-Perfect)".to_string();
+        let mut used_exclusive = false;
+        let mut out_fmt = mix_fmt.clone();
+        let mut mode_label = "WASAPI Shared".to_string();
+
+        if bit_perfect {
+            let try_bits = if bit_depth >= 24 { 24 } else { 16 };
+            let store_bits = if try_bits == 24 { 32 } else { 16 };
+            let desired = WaveFormat::new(
+                store_bits,
+                try_bits,
+                &SampleType::Int,
+                sample_rate as usize,
+                channels,
+                None,
+            );
+            if audio_client.is_supported(&desired, &ShareMode::Exclusive).is_ok() {
+                let (def_period, _) = audio_client
+                    .get_device_period()
+                    .unwrap_or((100_000, 100_000));
+                if audio_client
+                    .initialize_client(
+                        &desired,
+                        &Direction::Render,
+                        &StreamMode::EventsExclusive { period_hns: def_period },
+                    )
+                    .is_ok()
+                {
+                    used_exclusive = true;
+                    out_fmt = desired;
+                    mode_label = "WASAPI Exclusive (Bit-Perfect)".to_string();
+                }
+            }
+            if !used_exclusive {
+                audio_client = device
+                    .get_iaudioclient()
+                    .map_err(|e| format!("WASAPI client re-init failed: {e}"))?;
+                mode_label = "WASAPI Shared (Exclusive refused by device)".to_string();
             }
         }
+
         if !used_exclusive {
-            // Recreate clean client for shared fallback
-            audio_client = device
-                .get_iaudioclient()
-                .map_err(|e| format!("WASAPI client re-init failed: {e}"))?;
-            mode_label = "WASAPI Shared (Exclusive refused by device)".to_string();
+            let shared_desired = WaveFormat::new(
+                32,
+                32,
+                &SampleType::Float,
+                mix_fmt.get_samplespersec() as usize,
+                mix_fmt.get_nchannels() as usize,
+                None,
+            );
+            let (_, min_period) = audio_client.get_device_period().unwrap_or((100_000, 100_000));
+            audio_client
+                .initialize_client(
+                    &shared_desired,
+                    &Direction::Render,
+                    &StreamMode::EventsShared {
+                        autoconvert: true,
+                        buffer_duration_hns: min_period * 2,
+                    },
+                )
+                .map_err(|e| format!("WASAPI shared mode failed: {e}"))?;
+            out_fmt = shared_desired;
         }
-    }
 
-    if !used_exclusive {
-        let shared_desired = WaveFormat::new(
-            32,
-            32,
-            &SampleType::Float,
-            mix_fmt.get_samplespersec() as usize,
-            mix_fmt.get_nchannels() as usize,
-            None,
-        );
-        let (_, min_period) = audio_client.get_device_period().unwrap_or((100_000, 100_000));
-        audio_client
-            .initialize_client(
-                &shared_desired,
-                &Direction::Render,
-                &StreamMode::EventsShared {
-                    autoconvert: true,
-                    buffer_duration_hns: min_period * 2,
-                },
-            )
-            .map_err(|e| format!("WASAPI shared mode failed: {e}"))?;
-        out_fmt = shared_desired;
-    }
+        let event_handle = audio_client
+            .set_get_eventhandle()
+            .map_err(|e| format!("WASAPI event handle error: {e}"))?;
+        let render_client = audio_client
+            .get_audiorenderclient()
+            .map_err(|e| format!("WASAPI render client error: {e}"))?;
 
-    let event_handle = audio_client
-        .set_get_eventhandle()
-        .map_err(|e| format!("WASAPI event handle error: {e}"))?;
-    let render_client = audio_client
-        .get_audiorenderclient()
-        .map_err(|e| format!("WASAPI render client error: {e}"))?;
+        let out_rate = out_fmt.get_samplespersec();
+        let out_channels = out_fmt.get_nchannels() as usize;
+        let out_bits = out_fmt.get_bitspersample() as u32;
+        let out_float = out_fmt.get_subformat().map(|s| s == SampleType::Float).unwrap_or(!used_exclusive);
 
-    let out_rate = out_fmt.get_samplespersec();
-    let out_channels = out_fmt.get_nchannels() as usize;
-    let out_bits = out_fmt.get_bitspersample() as u32;
-    let out_float = out_fmt.get_subformat().map(|s| s == SampleType::Float).unwrap_or(!used_exclusive);
+        (
+            OutputBackend {
+                audio_client,
+                render_client,
+                event_handle,
+                out_bits,
+                out_float,
+                exclusive: used_exclusive,
+                frames_written: 0,
+            },
+            out_rate,
+            out_channels,
+            device_name,
+            mode_label,
+            used_exclusive,
+            out_bits,
+        )
+    };
+
+    #[cfg(target_os = "macos")]
+    let (output, out_rate, out_channels, device_name, mode_label, used_exclusive, out_bits) = {
+        let dev_id = resolve_coreaudio_device(device_id)?;
+        let device_name = get_device_name(dev_id).unwrap_or_else(|_| "macOS Output".to_string());
+        let mut hog_claimed = false;
+        let mut mode_label = "CoreAudio Shared".to_string();
+
+        if bit_perfect {
+            let my_pid = std::process::id() as i32;
+            let cur_hog = get_hogging_pid(dev_id).unwrap_or(-1);
+            if cur_hog == my_pid {
+                hog_claimed = true;
+            } else if cur_hog == -1 {
+                if let Ok(new_pid) = toggle_hog_mode(dev_id) {
+                    if new_pid == my_pid {
+                        hog_claimed = true;
+                    }
+                }
+            }
+
+            if let Ok(ranges) = get_available_sample_rates(dev_id) {
+                let target = sample_rate as f64;
+                if ranges.iter().any(|r| target >= r.mMinimum - 1.0 && target <= r.mMaximum + 1.0) {
+                    let _ = set_device_sample_rate(dev_id, target);
+                }
+            }
+
+            if hog_claimed {
+                mode_label = "CoreAudio Exclusive (Bit-Perfect)".to_string();
+            } else {
+                mode_label = "CoreAudio Shared (Exclusive refused by device)".to_string();
+            }
+        }
+
+        let mut audio_unit = audio_unit_from_device_id(dev_id, false)
+            .map_err(|e| format!("CoreAudio device init failed: {e:?}"))?;
+        let hw_fmt = audio_unit
+            .output_stream_format()
+            .map_err(|e| format!("CoreAudio stream format query failed: {e:?}"))?;
+        let out_rate = (hw_fmt.sample_rate.round() as u32).max(1);
+        let out_channels = (hw_fmt.channels as usize).clamp(1, 8);
+        let out_bits = 32u32;
+
+        let stream_fmt = StreamFormat {
+            sample_rate: out_rate as f64,
+            sample_format: SampleFormat::F32,
+            flags: LinearPcmFlags::IS_FLOAT | LinearPcmFlags::IS_PACKED,
+            channels: out_channels as u32,
+        };
+        let _ = audio_unit.uninitialize();
+        audio_unit
+            .set_stream_format(stream_fmt, Scope::Input, Element::Output)
+            .map_err(|e| format!("CoreAudio set stream format failed: {e:?}"))?;
+
+        let shared_q = Arc::new(Mutex::new(VecDeque::with_capacity(
+            out_rate as usize * out_channels * 2,
+        )));
+        let cb_paused = Arc::new(AtomicBool::new(!autoplay));
+        let cb_muted = Arc::new(AtomicBool::new(st_snap.muted));
+        let cb_volume_bits = Arc::new(AtomicU32::new(st_snap.volume.to_bits()));
+        let cb_frames_played = Arc::new(AtomicU64::new(0));
+
+        let q_ref = Arc::clone(&shared_q);
+        let p_ref = Arc::clone(&cb_paused);
+        let m_ref = Arc::clone(&cb_muted);
+        let v_ref = Arc::clone(&cb_volume_bits);
+        let f_ref = Arc::clone(&cb_frames_played);
+        let cb_ch = out_channels;
+
+        type Args = render_callback::Args<data::Interleaved<f32>>;
+        audio_unit
+            .set_render_callback(move |args: Args| {
+                let buf = args.data.buffer;
+                if p_ref.load(Ordering::Relaxed) {
+                    buf.fill(0.0);
+                    return Ok(());
+                }
+                let gain = if m_ref.load(Ordering::Relaxed) {
+                    0.0
+                } else {
+                    f32::from_bits(v_ref.load(Ordering::Relaxed))
+                };
+                let consumed = {
+                    let mut q = q_ref.lock();
+                    let take = buf.len().min(q.len());
+                    for dst in buf.iter_mut().take(take) {
+                        let s = q.pop_front().unwrap_or(0.0);
+                        *dst = if gain >= 0.9999 {
+                            s
+                        } else {
+                            (s * gain).clamp(-1.0, 1.0)
+                        };
+                    }
+                    take
+                };
+                if consumed < buf.len() {
+                    buf[consumed..].fill(0.0);
+                }
+                let frames = (consumed / cb_ch.max(1)) as u64;
+                if frames > 0 {
+                    f_ref.fetch_add(frames, Ordering::Relaxed);
+                }
+                Ok(())
+            })
+            .map_err(|e| format!("CoreAudio render callback error: {e:?}"))?;
+
+        audio_unit
+            .initialize()
+            .map_err(|e| format!("CoreAudio AudioUnit initialize failed: {e:?}"))?;
+
+        let mut alive_listener = Box::new(AliveListener::new(dev_id));
+        let _ = alive_listener.register();
+
+        (
+            OutputBackend {
+                device_id: dev_id,
+                hog_claimed,
+                audio_unit,
+                alive_listener,
+                shared_q,
+                cb_paused,
+                cb_muted,
+                cb_volume_bits,
+                cb_frames_played,
+                eof_reached: false,
+            },
+            out_rate,
+            out_channels,
+            device_name,
+            mode_label,
+            hog_claimed,
+            out_bits,
+        )
+    };
 
     let resampler = if out_rate != sample_rate {
         FftFixedInOut::<f32>::new(sample_rate as usize, out_rate as usize, 1024, channels).ok()
@@ -1021,7 +1400,6 @@ fn open_session(
         None
     };
 
-    let st_snap = shared.lock().clone();
     let bit_exact = used_exclusive && out_rate == sample_rate && st_snap.volume >= 0.999 && !st_snap.muted;
     let telemetry = AudioTelemetry {
         codec: Some(codec_label(params.codec).to_string()),
@@ -1045,19 +1423,13 @@ fn open_session(
         src_channels: channels,
         time_base: params.time_base,
         duration_sec,
-        audio_client,
-        render_client,
-        event_handle,
+        output,
         out_rate,
         out_channels,
-        out_bits,
-        out_float,
-        exclusive: used_exclusive,
         resampler,
         resample_in: vec![Vec::new(); channels],
         pcm_queue: VecDeque::with_capacity(65536),
         paused: !autoplay,
-        frames_written: 0,
         seek_base_sec: 0.0,
         volume: st_snap.volume,
         muted: st_snap.muted,
@@ -1070,21 +1442,43 @@ fn open_session(
     }
 
     if autoplay {
-        sess.audio_client
-            .start_stream()
-            .map_err(|e| format!("WASAPI start stream failed: {e}"))?;
+        start_session_output_checked(&mut sess)?;
     }
 
     Ok((sess, telemetry))
 }
 
+#[cfg(windows)]
+fn start_session_output_checked(s: &mut ActiveSession) -> Result<(), String> {
+    s.output
+        .audio_client
+        .start_stream()
+        .map_err(|e| format!("WASAPI start stream failed: {e}"))
+}
+
+#[cfg(target_os = "macos")]
+fn start_session_output_checked(s: &mut ActiveSession) -> Result<(), String> {
+    s.output.cb_paused.store(false, Ordering::SeqCst);
+    s.output
+        .audio_unit
+        .start()
+        .map_err(|e| format!("CoreAudio start stream failed: {e:?}"))
+}
+
+#[cfg(windows)]
 fn session_live_position_sec(s: &ActiveSession) -> f64 {
-    let padding = if s.exclusive {
+    let padding = if s.output.exclusive {
         0
     } else {
-        s.audio_client.get_current_padding().unwrap_or(0) as u64
+        s.output.audio_client.get_current_padding().unwrap_or(0) as u64
     };
-    let played_frames = s.frames_written.saturating_sub(padding);
+    let played_frames = s.output.frames_written.saturating_sub(padding);
+    (s.seek_base_sec + (played_frames as f64 / s.out_rate.max(1) as f64)).max(0.0)
+}
+
+#[cfg(target_os = "macos")]
+fn session_live_position_sec(s: &ActiveSession) -> f64 {
+    let played_frames = s.output.cb_frames_played.load(Ordering::Relaxed);
     (s.seek_base_sec + (played_frames as f64 / s.out_rate.max(1) as f64)).max(0.0)
 }
 
@@ -1143,6 +1537,11 @@ fn prime_session_pcm(s: &mut ActiveSession) {
             _ => break,
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        let mut q = s.output.shared_q.lock();
+        q.extend(s.pcm_queue.drain(..));
+    }
 }
 
 fn seek_session_accurate(s: &mut ActiveSession, target_sec: f64) -> f64 {
@@ -1168,7 +1567,10 @@ fn seek_session_accurate(s: &mut ActiveSession, target_sec: f64) -> f64 {
         )
         .ok();
     }
-    s.frames_written = 0;
+    #[cfg(windows)]
+    {
+        s.output.frames_written = 0;
+    }
 
     if seek_res.is_err() {
         return s.seek_base_sec;
@@ -1223,15 +1625,17 @@ fn seek_session_accurate(s: &mut ActiveSession, target_sec: f64) -> f64 {
     landed_sec
 }
 
+#[cfg(windows)]
 fn pump_audio_frames(s: &mut ActiveSession) -> Result<bool, String> {
     let buffer_frames = s
+        .output
         .audio_client
         .get_buffer_size()
         .map_err(|e| format!("WASAPI buffer count failed: {e}"))?;
-    let padding = if s.exclusive {
+    let padding = if s.output.exclusive {
         0
     } else {
-        s.audio_client.get_current_padding().unwrap_or(0)
+        s.output.audio_client.get_current_padding().unwrap_or(0)
     };
     let available = buffer_frames.saturating_sub(padding) as usize;
     if available == 0 {
@@ -1258,14 +1662,14 @@ fn pump_audio_frames(s: &mut ActiveSession) -> Result<bool, String> {
     }
 
     let gain = if s.muted { 0.0 } else { s.volume };
-    let block_align = (s.out_bits as usize / 8) * s.out_channels;
+    let block_align = (s.output.out_bits as usize / 8) * s.out_channels;
     let mut byte_buf = Vec::with_capacity(write_frames * block_align);
 
     for _ in 0..(write_frames * s.out_channels) {
         let sample = (s.pcm_queue.pop_front().unwrap_or(0.0) * gain).clamp(-1.0, 1.0);
-        if s.out_float {
+        if s.output.out_float {
             byte_buf.extend_from_slice(&sample.to_le_bytes());
-        } else if s.out_bits == 32 {
+        } else if s.output.out_bits == 32 {
             // 24-bit padded in 32-bit container or 32-bit int
             let v = (sample * 2_147_483_647.0) as i32;
             byte_buf.extend_from_slice(&v.to_le_bytes());
@@ -1275,10 +1679,43 @@ fn pump_audio_frames(s: &mut ActiveSession) -> Result<bool, String> {
         }
     }
 
-    s.render_client
+    s.output
+        .render_client
         .write_to_device(write_frames, &byte_buf, None)
         .map_err(|e| format!("WASAPI write failed: {e}"))?;
-    s.frames_written += write_frames as u64;
+    s.output.frames_written += write_frames as u64;
+    Ok(true)
+}
+
+#[cfg(target_os = "macos")]
+fn pump_audio_frames(s: &mut ActiveSession) -> Result<bool, String> {
+    if !s.output.alive_listener.is_alive() {
+        return Err("Audio output device was disconnected".to_string());
+    }
+    let target_samples = (s.out_rate as usize / 2).max(4096) * s.out_channels.max(1);
+    let current_queued = s.output.shared_q.lock().len();
+    let deficit = target_samples.saturating_sub(current_queued);
+
+    if deficit > 0 && !s.output.eof_reached {
+        while s.pcm_queue.len() < deficit {
+            match decode_next_packet(s)? {
+                Some((samples_by_ch, _, _)) => push_channels_to_queue(s, samples_by_ch),
+                None => {
+                    s.output.eof_reached = true;
+                    break;
+                }
+            }
+        }
+        let move_count = s.pcm_queue.len().min(deficit);
+        if move_count > 0 {
+            let mut q = s.output.shared_q.lock();
+            q.extend(s.pcm_queue.drain(..move_count));
+        }
+    }
+
+    if s.output.eof_reached && s.pcm_queue.is_empty() && s.output.shared_q.lock().is_empty() {
+        return Ok(false);
+    }
     Ok(true)
 }
 

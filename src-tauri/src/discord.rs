@@ -1,14 +1,22 @@
 use parking_lot::Mutex;
 use serde_json::{json, Value};
+#[cfg(windows)]
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
+#[cfg(unix)]
+use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const DISCORD_CLIENT_ID: &str = "1312802411220271124";
 
+#[cfg(windows)]
+type IpcStream = File;
+#[cfg(unix)]
+type IpcStream = UnixStream;
+
 pub struct DiscordService {
-    pipe: Arc<Mutex<Option<File>>>,
+    pipe: Arc<Mutex<Option<IpcStream>>>,
     state: Arc<Mutex<DiscordInner>>,
 }
 
@@ -188,8 +196,7 @@ impl DiscordService {
         let client_id = std::env::var("BITCHORD_DISCORD_CLIENT_ID")
             .unwrap_or_else(|_| DISCORD_CLIENT_ID.to_string());
         for idx in 0..10 {
-            let path = format!(r"\\.\pipe\discord-ipc-{idx}");
-            if let Ok(mut f) = OpenOptions::new().read(true).write(true).open(&path) {
+            if let Some(mut f) = open_discord_ipc_stream(idx) {
                 let handshake = json!({ "v": 1, "client_id": client_id });
                 if write_ipc_frame(&mut f, 0, &handshake).is_ok() {
                     if let Ok((_op, reply)) = read_ipc_frame(&mut f) {
@@ -237,7 +244,34 @@ impl DiscordService {
     }
 }
 
-fn write_ipc_frame(f: &mut File, op: u32, payload: &Value) -> Result<(), String> {
+#[cfg(windows)]
+fn open_discord_ipc_stream(idx: u8) -> Option<IpcStream> {
+    let path = format!(r"\\.\pipe\discord-ipc-{idx}");
+    OpenOptions::new().read(true).write(true).open(&path).ok()
+}
+
+#[cfg(unix)]
+fn open_discord_ipc_stream(idx: u8) -> Option<IpcStream> {
+    let mut dirs = Vec::new();
+    for var in ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"] {
+        if let Ok(val) = std::env::var(var) {
+            let trimmed = val.trim_end_matches('/');
+            if !trimmed.is_empty() {
+                dirs.push(trimmed.to_string());
+            }
+        }
+    }
+    dirs.push("/tmp".to_string());
+    for dir in dirs {
+        let path = format!("{dir}/discord-ipc-{idx}");
+        if let Ok(stream) = UnixStream::connect(&path) {
+            return Some(stream);
+        }
+    }
+    None
+}
+
+fn write_ipc_frame(f: &mut IpcStream, op: u32, payload: &Value) -> Result<(), String> {
     let bytes = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
     let mut header = [0u8; 8];
     header[..4].copy_from_slice(&op.to_le_bytes());
@@ -247,7 +281,7 @@ fn write_ipc_frame(f: &mut File, op: u32, payload: &Value) -> Result<(), String>
     f.flush().map_err(|e| e.to_string())
 }
 
-fn read_ipc_frame(f: &mut File) -> Result<(u32, Value), String> {
+fn read_ipc_frame(f: &mut IpcStream) -> Result<(u32, Value), String> {
     let mut header = [0u8; 8];
     f.read_exact(&mut header).map_err(|e| e.to_string())?;
     let op = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);

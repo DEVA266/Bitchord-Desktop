@@ -434,7 +434,7 @@ impl AddonService {
                 "y": jwk_val.get("y"),
             },
             "signature": sig_b64,
-            "platform": "win32",
+            "platform": if cfg!(target_os = "macos") { "darwin" } else if cfg!(windows) { "win32" } else { "linux" },
             "version": env!("CARGO_PKG_VERSION"),
         });
 

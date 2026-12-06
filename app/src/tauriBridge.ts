@@ -142,6 +142,16 @@ export interface DesktopSettings {
   outputDeviceId?: string | null;
 }
 
+function detectDesktopPlatform(): 'darwin' | 'win32' | 'linux' {
+  if (typeof navigator !== 'undefined') {
+    const uaDataPlatform = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform;
+    const hint = (uaDataPlatform || navigator.platform || navigator.userAgent || '').toLowerCase();
+    if (hint.includes('mac') || hint.includes('darwin')) return 'darwin';
+    if (hint.includes('linux')) return 'linux';
+  }
+  return 'win32';
+}
+
 function isTauriRuntime(): boolean {
   if (typeof window === 'undefined') return false;
   const w = window as unknown as Record<string, unknown>;
@@ -270,7 +280,7 @@ function installTauriBridge(): void {
   w.bitchordDesktop = {
     ...existing,
     isDesktop: true,
-    platform: 'win32',
+    platform: detectDesktopPlatform(),
     runtime: 'tauri',
 
     yt: {

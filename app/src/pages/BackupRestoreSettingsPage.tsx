@@ -287,7 +287,9 @@ export default function BackupRestoreSettingsPage() {
         {!config.desktop || !desktop?.replay || !desktop?.drive ? (
           <section className={settingsUi.group}>
             <div className={settingsUi.integrationPlain}>
-              <span className={settingsUi.integrationName}>Backup and restore requires the BitChord Windows app.</span>
+              <span className={settingsUi.integrationName}>
+                Backup and restore requires the {desktop?.platform === 'darwin' ? 'BitChord Mac app' : 'BitChord Windows app'}.
+              </span>
             </div>
           </section>
         ) : (
@@ -504,15 +506,15 @@ export default function BackupRestoreSettingsPage() {
                   type="text"
                   className={settingsUi.input}
                   value={deviceName}
-                  placeholder="Windows PC"
+                  placeholder={desktop?.platform === 'darwin' ? 'Mac' : 'Windows PC'}
                   onChange={(e) => setDeviceName(e.currentTarget.value)}
                   onBlur={() => void saveOptions()}
                 />
               </div>
             </section>
             <p className={settingsUi.footer}>
-              Windows Replay displays <strong>this PC’s stats only</strong>. Because Google isolates Hidden App Folders
-              per Cloud Project, the official Android app only discovers this PC in Drive if both share the same Cloud
+              {desktop?.platform === 'darwin' ? 'macOS Replay' : 'Windows Replay'} displays <strong>this computer’s stats only</strong>. Because Google isolates Hidden App Folders
+              per Cloud Project, the official Android app only discovers this device in Drive if both share the same Cloud
               Project ID; otherwise use the 3-step phone sync below.
             </p>
 
@@ -536,9 +538,9 @@ export default function BackupRestoreSettingsPage() {
                     save <code>bitchord-backup-*.json</code> to <strong>Google Drive (My Drive)</strong> or phone storage.
                   </li>
                   <li>
-                    <strong>Right here on PC:</strong> Pick your folder below and click{' '}
+                    <strong>Right here on {desktop?.platform === 'darwin' ? 'Mac' : 'PC'}:</strong> Pick your folder below and click{' '}
                     <strong>1-Click Sync Latest File</strong>, or click <strong>Choose Phone Backup (.json)</strong>.
-                    Windows adds only your new PC listening minutes and keeps all phone stats &amp; settings intact.
+                    BitChord adds only your new desktop listening minutes and keeps all phone stats &amp; settings intact.
                   </li>
                   <li>
                     <strong>Back on Android BitChord:</strong> Go to <strong>Settings → Your data → Import data</strong>{' '}

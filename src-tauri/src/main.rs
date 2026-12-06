@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    bitchord_windows_lib::run();
+    bitchord_macos_lib::run();
 }

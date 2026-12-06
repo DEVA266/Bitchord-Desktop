@@ -347,7 +347,12 @@ function getDecks(): Promise<Deck[]> {
           if (fade?.pending) cancelCrossfade();
           void advance(true).then(intent);
         } else if (st.status === 'error') {
-          usePlayer.setState({ status: 'error', error: st.error || 'Native WASAPI audio error' });
+          usePlayer.setState({
+            status: 'error',
+            error:
+              st.error ||
+              (desktop?.platform === 'darwin' ? 'Native CoreAudio error' : 'Native WASAPI audio error'),
+          });
         }
       });
     }

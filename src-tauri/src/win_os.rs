@@ -1,9 +1,17 @@
+#[cfg(windows)]
 use parking_lot::Mutex;
+#[cfg(windows)]
 use std::sync::Arc;
+#[cfg(target_os = "macos")]
+use parking_lot::Mutex;
+#[cfg(target_os = "macos")]
+use souvlaki::{MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, PlatformConfig};
 use tauri::image::Image;
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+#[cfg(target_os = "macos")]
+use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
 
 use crate::storage::load_desktop_settings;
 
@@ -50,6 +58,15 @@ pub fn apply_window_backdrop(window: &WebviewWindow) {
             }
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = apply_vibrancy(
+            window,
+            NSVisualEffectMaterial::UnderWindowBackground,
+            Some(NSVisualEffectState::Active),
+            None,
+        );
+    }
     let _ = window;
 }
 
@@ -71,10 +88,13 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         .build()?;
 
     let icon = Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
-    TrayIconBuilder::with_id("main-tray")
+    let builder = TrayIconBuilder::with_id("main-tray")
         .icon(icon)
         .tooltip("BitChord")
-        .menu(&menu)
+        .menu(&menu);
+    #[cfg(target_os = "macos")]
+    let builder = builder.show_menu_on_left_click(true);
+    builder
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => {
                 if let Some(w) = app.get_webview_window("main") {
@@ -132,7 +152,9 @@ pub fn handle_close_request(window: &WebviewWindow) -> bool {
 pub struct SmtcController {
     #[cfg(windows)]
     controls: Arc<Mutex<Option<(MediaPlayer, SystemMediaTransportControls)>>>,
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    controls: Mutex<Option<MediaControls>>,
+    #[cfg(not(any(windows, target_os = "macos")))]
     _phantom: (),
 }
 
@@ -179,7 +201,35 @@ impl SmtcController {
             });
             Self { controls }
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        {
+            let mut controls = MediaControls::new(PlatformConfig {
+                dbus_name: "bitchord",
+                display_name: "BitChord",
+                hwnd: None,
+            })
+            .ok();
+            if let Some(ref mut mc) = controls {
+                let app_ev = app.clone();
+                let _ = mc.attach(move |event| {
+                    let action = match event {
+                        MediaControlEvent::Play => Some("play"),
+                        MediaControlEvent::Pause | MediaControlEvent::Stop => Some("pause"),
+                        MediaControlEvent::Toggle => Some("togglePlay"),
+                        MediaControlEvent::Next => Some("next"),
+                        MediaControlEvent::Previous => Some("previous"),
+                        _ => None,
+                    };
+                    if let Some(act) = action {
+                        let _ = app_ev.emit("bitchord-playback:thumbar-action", act);
+                    }
+                });
+            }
+            Self {
+                controls: Mutex::new(controls),
+            }
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             let _ = app;
             Self { _phantom: () }
@@ -224,7 +274,25 @@ impl SmtcController {
                 }
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        {
+            let mut guard = self.controls.lock();
+            if let Some(ref mut mc) = *guard {
+                let _ = mc.set_metadata(MediaMetadata {
+                    title: Some(title),
+                    artist: if artist.is_empty() { None } else { Some(artist) },
+                    album: album.filter(|s| !s.is_empty()),
+                    cover_url: artwork_url.filter(|s| !s.is_empty()),
+                    duration: None,
+                });
+                let _ = mc.set_playback(if playing {
+                    MediaPlayback::Playing { progress: None }
+                } else {
+                    MediaPlayback::Paused { progress: None }
+                });
+            }
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             let _ = (title, artist, album, artwork_url, playing);
         }

@@ -62,7 +62,7 @@ function transportLabel(isDesktop: boolean, platform: string | null): string {
     case 'win32':
       return 'Tauri · Windows Native';
     case 'darwin':
-      return 'Tauri · macOS';
+      return 'Tauri · macOS CoreAudio';
     case 'linux':
       return 'Tauri · Linux';
     default:
@@ -120,6 +120,9 @@ function bitExactVerdict(input: AudioPipelineInput): string {
     return `No — resampled (${formatSampleRate(stream.sampleRateHz)} → ${formatSampleRate(runtime.outputSampleRateHz)})`;
   }
   if (runtime.nativeEngine) {
+    if (input.platform === 'darwin') {
+      return runtime.bitExact ? 'Yes — CoreAudio Exclusive Bit-Perfect' : 'No — CoreAudio Shared Mixer';
+    }
     return runtime.bitExact ? 'Yes — WASAPI Exclusive Bit-Perfect' : 'No — WASAPI Shared OS Mixer';
   }
   return runtime.webAudioActive ? 'No — Chromium Float32 OS mixer' : 'No — shared OS audio mixer';
@@ -190,12 +193,18 @@ export function buildAudioPipeline(input: AudioPipelineInput): AudioPipelineMode
           : 'Web Audio SRC';
   const resamplerQuality = !stream || !bothRatesKnown ? '—' : ratesMatch ? 'Passthrough' : 'Resampled';
 
+  const isMac = input.platform === 'darwin';
+  const isNativeExclusive = Boolean(
+    runtime.wasapiMode?.toLowerCase().includes('exclusive') || runtime.bitExact,
+  );
   const dspFormat = !stream
     ? '—'
     : runtime.nativeEngine
-      ? runtime.wasapiMode === 'exclusive'
+      ? isNativeExclusive
         ? 'Bit-Perfect Direct'
-        : 'WASAPI Shared Mixer'
+        : isMac
+          ? 'CoreAudio Shared Mixer'
+          : 'WASAPI Shared Mixer'
       : runtime.webAudioActive
         ? 'Float32 PCM'
         : 'System Mixer';
@@ -224,9 +233,13 @@ export function buildAudioPipeline(input: AudioPipelineInput): AudioPipelineMode
         ? `${runtime.bufferedAheadSec.toFixed(1)}s buffered`
         : '—';
   const outputApi = runtime.nativeEngine
-    ? runtime.wasapiMode === 'exclusive'
-      ? 'WASAPI Exclusive'
-      : 'WASAPI Shared'
+    ? isMac
+      ? isNativeExclusive
+        ? 'CoreAudio Exclusive (Hog)'
+        : 'CoreAudio HAL'
+      : isNativeExclusive
+        ? 'WASAPI Exclusive'
+        : 'WASAPI Shared'
     : runtime.webAudioActive
       ? 'Web Audio API'
       : 'HTMLAudioElement';

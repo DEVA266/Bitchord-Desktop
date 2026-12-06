@@ -1,0 +1,91 @@
+name: macOS Release
+
+on:
+  push:
+    branches: [macos]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing or new GitHub release tag to attach the macOS Universal .dmg to (e.g. v1.0.0)'
+        required: false
+        default: ''
+
+jobs:
+  build-macos:
+    permissions:
+      contents: write
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '10.15'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile || pnpm install
+
+      - name: Typecheck & Test Frontend
+        run: |
+          pnpm typecheck
+          pnpm test
+
+      - name: Test Rust Backend
+        working-directory: src-tauri
+        run: cargo test --lib
+
+      - name: Build Universal macOS App & DMG (Apple Silicon + Intel)
+        env:
+          VITE_PARTY_SERVER_URL: ${{ vars.VITE_PARTY_SERVER_URL || 'https://bitchord-listen-together.onrender.com' }}
+        run: pnpm tauri build --target universal-apple-darwin --bundles dmg,app
+
+      - name: Package Universal .app.tar.gz fallback
+        run: |
+          APP_DIR="src-tauri/target/universal-apple-darwin/release/bundle/macos"
+          VERSION=$(node -p "require('./package.json').version")
+          tar -czf "BitChord_${VERSION}_universal-macos.app.tar.gz" -C "$APP_DIR" "BitChord.app"
+          DMG_FILE=$(ls src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg | head -n 1)
+          cp "$DMG_FILE" "BitChord_${VERSION}_universal.dmg"
+          ls -lh "BitChord_${VERSION}_universal.dmg" "BitChord_${VERSION}_universal-macos.app.tar.gz"
+
+      - name: Upload Build Artifacts (CI)
+        if: "!startsWith(github.ref, 'refs/tags/v') && (github.event_name != 'workflow_dispatch' || inputs.release_tag == '')"
+        uses: actions/upload-artifact@v4
+        with:
+          name: BitChord-macOS-Universal
+          path: |
+            BitChord_*_universal.dmg
+            BitChord_*_universal-macos.app.tar.gz
+
+      - name: Upload macOS Release Assets to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="${{ inputs.release_tag }}"
+          if [ -z "$TAG" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          DMG_ASSET="BitChord_${VERSION}_universal.dmg"
+          TAR_ASSET="BitChord_${VERSION}_universal-macos.app.tar.gz"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$DMG_ASSET" "$TAR_ASSET" --clobber
+          else
+            gh release create "$TAG" "$DMG_ASSET" "$TAR_ASSET" --title "BitChord ${TAG}" --notes "BitChord ${TAG} release."
+          fi

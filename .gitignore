@@ -11,5 +11,8 @@ src-tauri/target/
 src-tauri/gen/
 *.exe
 *.msi
+*.dmg
+*.app
+*.app.tar.gz
 *.ipk
 *.pdb

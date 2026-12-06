@@ -7,6 +7,7 @@ import { startLivePresence } from '@/playback/livePresence';
 import { Outlet } from 'react-router';
 import { PrefetchLink } from '@/components/PrefetchLink';
 import { config } from '@/config';
+import { desktop } from '@/desktop';
 import { useExtension } from '@/extension/useExtension';
 import { isMobileBrowser } from '@/lib/platform';
 import { useUi } from '@/state/ui';
@@ -126,11 +127,15 @@ export function AppShell() {
 
   return (
     <div className="grid h-full grid-rows-[minmax(0,1fr)_auto]">
-      {/* Frameless window drag region for the desktop app (stop before top-right window controls). */}
+      {/* Frameless window drag region for the desktop app (keep clear of traffic lights on macOS or window buttons on Windows/Linux). */}
       {config.desktop && (
         <div
           data-tauri-drag-region
-          className="fixed top-0 left-0 right-[140px] z-(--z-web-chrome) h-8"
+          className={
+            desktop?.platform === 'darwin'
+              ? 'fixed top-0 left-[92px] right-0 z-(--z-web-chrome) h-8'
+              : 'fixed top-0 left-0 right-[140px] z-(--z-web-chrome) h-8'
+          }
           style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
         />
       )}

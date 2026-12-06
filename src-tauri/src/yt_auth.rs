@@ -13,6 +13,12 @@ use url::Url;
 
 use crate::storage::{delete_secret, read_secret_json, write_secret_json};
 
+const DESKTOP_USER_AGENT: &str = if cfg!(target_os = "macos") {
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+} else {
+    DESKTOP_USER_AGENT
+};
+
 const MUSIC_ORIGIN: &str = "https://music.youtube.com";
 const WEB_REMIX_VERSION: &str = "1.20251006.03.00";
 const MAX_LOGINS: usize = 10;
@@ -330,7 +336,7 @@ impl YtService {
             .header("Cookie", cookie_hdr)
             .header(
                 "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                DESKTOP_USER_AGENT,
             )
             .send()
             .await
@@ -480,7 +486,7 @@ impl YtService {
             .header("Referer", format!("{origin}/"))
             .header(
                 "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                DESKTOP_USER_AGENT,
             );
 
         if let Some(pid) = page_id {
@@ -679,7 +685,7 @@ impl YtService {
             .transparent(false)
             .decorations(true)
             .visible(true)
-            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+            .user_agent(DESKTOP_USER_AGENT)
             .on_navigation(move |nav_url| {
                 let host = nav_url.host_str().unwrap_or("");
                 if matches!(host, "music.youtube.com" | "www.youtube.com") {

@@ -1,5 +1,5 @@
 import { ArrowUpRight, BarChart3, ListMusic, Pin, Settings } from 'lucide-react';
-import type { MouseEvent } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
 import { MdOutlineExtension } from 'react-icons/md';
 import { useLocation, useNavigate } from 'react-router';
 import { PrefetchLink, PrefetchNavLink } from '@/components/PrefetchLink';
@@ -20,6 +20,7 @@ import { hrefFor } from '@/components/music/links';
 import { isQueueSourceCurrent } from '@/components/music/nowPlayingMatch';
 import { PlayingIndicator } from '@/components/music/PlayingIndicator';
 import { config } from '@/config';
+import { desktop } from '@/desktop';
 import { LIBRARY_SECTIONS, type LibrarySection } from '@/data/music/library';
 import { useLibraryPlaylists, useSignedIn } from '@/data/music/queries';
 import { useSpotifyPlaylists } from '@/data/spotify/queries';
@@ -292,6 +293,26 @@ export function Sidebar() {
   const spotifySignedIn = useSpotifySignedIn();
   const close = () => setDrawerOpen(false);
   const inSettings = isSettingsPath(location.pathname);
+  const isMac = desktop?.platform === 'darwin';
+  const [isMacFullscreen, setIsMacFullscreen] = useState(false);
+
+  useEffect(() => {
+    if (!isMac || !desktop?.window) return;
+    let alive = true;
+    void desktop.window
+      .state()
+      .then((st) => {
+        if (alive) setIsMacFullscreen(st.fullscreen);
+      })
+      .catch(() => {});
+    const unsub = desktop.window.onStateChange?.((st) => {
+      if (alive) setIsMacFullscreen(st.fullscreen);
+    });
+    return () => {
+      alive = false;
+      unsub?.();
+    };
+  }, [isMac]);
 
   return (
     <>
@@ -301,7 +322,7 @@ export function Sidebar() {
         data-open={drawerOpen}
         aria-label="Main"
       >
-        <div className="relative z-1 mt-1 flex h-15 items-center px-4.5">
+        <div className={`relative z-1 flex h-15 items-center px-4.5 ${isMac && !isMacFullscreen ? 'mt-7 max-sm:mt-1' : 'mt-1'}`}>
           <PrefetchLink
             to="/home"
             state={{ restoreScroll: true }}
