@@ -425,6 +425,13 @@ impl AddonService {
         let sig: Signature = signing_key.sign(msg.as_bytes());
         let sig_b64 = URL_SAFE_NO_PAD.encode(sig.to_bytes());
 
+        let platform = if cfg!(target_os = "linux") {
+            "linux"
+        } else if cfg!(target_os = "macos") {
+            "darwin"
+        } else {
+            "win32"
+        };
         let body = json!({
             "challenge": ch.challenge,
             "publicKey": {
@@ -434,7 +441,7 @@ impl AddonService {
                 "y": jwk_val.get("y"),
             },
             "signature": sig_b64,
-            "platform": if cfg!(target_os = "macos") { "darwin" } else if cfg!(windows) { "win32" } else { "linux" },
+            "platform": platform,
             "version": env!("CARGO_PKG_VERSION"),
         });
 

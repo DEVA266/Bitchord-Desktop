@@ -147,7 +147,7 @@ function detectDesktopPlatform(): 'darwin' | 'win32' | 'linux' {
     const uaDataPlatform = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform;
     const hint = (uaDataPlatform || navigator.platform || navigator.userAgent || '').toLowerCase();
     if (hint.includes('mac') || hint.includes('darwin')) return 'darwin';
-    if (hint.includes('linux')) return 'linux';
+    if (hint.includes('linux') || hint.includes('x11')) return 'linux';
   }
   return 'win32';
 }

@@ -90,7 +90,11 @@ export default function AudioQualitySettingsPage() {
         {config.desktop && desktop?.audio && (
           <>
             <h2 className={settingsUi.sectionHeader}>
-              {isMac ? 'macOS Audio Output (CoreAudio)' : 'Windows Audio Output'}
+              {isMac
+                ? 'macOS Audio Output (CoreAudio)'
+                : desktop.platform === 'linux'
+                  ? 'Linux Audio Output'
+                  : 'Windows Audio Output'}
             </h2>
             <section className={settingsUi.group}>
               <label className={settingsUi.controlRow}>
@@ -110,11 +114,19 @@ export default function AudioQualitySettingsPage() {
                 />
               </label>
               <Toggle
-                label={isMac ? 'Bit-Perfect Mode (CoreAudio Exclusive)' : 'Bit-Perfect Mode (WASAPI Exclusive)'}
+                label={
+                  isMac
+                    ? 'Bit-Perfect Mode (CoreAudio Exclusive)'
+                    : desktop.platform === 'linux'
+                      ? 'Bit-Perfect Mode (ALSA Direct Hardware)'
+                      : 'Bit-Perfect Mode (WASAPI Exclusive)'
+                }
                 detail={
                   isMac
                     ? 'Enable CoreAudio Exclusive Hog Mode and automatic DAC sample-rate switching so lossless & hi-res tracks play bit-exact without macOS mixer resampling. Applied when the next track loads.'
-                    : 'Bypass the Windows audio mixer in Exclusive Mode so lossless & hi-res tracks play bit-exact at native sample rate and bit depth. Applied when the next track loads.'
+                    : desktop.platform === 'linux'
+                      ? 'Open the ALSA hardware DAC directly so lossless & hi-res tracks play bit-exact at native sample rate and bit depth (falls back to PipeWire/ALSA shared mixer if busy). Applied when the next track loads.'
+                      : 'Bypass the Windows audio mixer in Exclusive Mode so lossless & hi-res tracks play bit-exact at native sample rate and bit depth. Applied when the next track loads.'
                 }
                 icon={<AudioLines size={18} />}
                 checked={desktopSettings?.bitPerfect ?? false}

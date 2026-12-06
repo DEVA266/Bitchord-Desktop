@@ -1,9 +1,8 @@
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use parking_lot::Mutex;
-#[cfg(windows)]
+#[cfg(target_os = "linux")]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-#[cfg(target_os = "macos")]
-use parking_lot::Mutex;
 #[cfg(target_os = "macos")]
 use souvlaki::{MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, PlatformConfig};
 use tauri::image::Image;
@@ -154,8 +153,21 @@ pub struct SmtcController {
     controls: Arc<Mutex<Option<(MediaPlayer, SystemMediaTransportControls)>>>,
     #[cfg(target_os = "macos")]
     controls: Mutex<Option<MediaControls>>,
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "linux")]
+    mpris_tx: tokio::sync::mpsc::UnboundedSender<MprisUpdate>,
+    #[cfg(target_os = "linux")]
+    playing_flag: Arc<AtomicBool>,
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     _phantom: (),
+}
+
+#[cfg(target_os = "linux")]
+struct MprisUpdate {
+    title: String,
+    artist: String,
+    album: Option<String>,
+    artwork_url: Option<String>,
+    playing: bool,
 }
 
 impl SmtcController {
@@ -229,7 +241,107 @@ impl SmtcController {
                 controls: Mutex::new(controls),
             }
         }
-        #[cfg(not(any(windows, target_os = "macos")))]
+        #[cfg(target_os = "linux")]
+        {
+            let (mpris_tx, mut mpris_rx) = tokio::sync::mpsc::unbounded_channel::<MprisUpdate>();
+            let playing_flag = Arc::new(AtomicBool::new(false));
+            let playing_for_thread = Arc::clone(&playing_flag);
+
+            std::thread::Builder::new()
+                .name("bitchord-mpris".to_string())
+                .spawn(move || {
+                    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                    else {
+                        return;
+                    };
+                    let local = tokio::task::LocalSet::new();
+                    local.block_on(&rt, async move {
+                        let Ok(player) = mpris_server::Player::builder("com.music.bitchord.linux")
+                            .identity("BitChord")
+                            .desktop_entry("BitChord")
+                            .can_play(true)
+                            .can_pause(true)
+                            .can_go_next(true)
+                            .can_go_previous(true)
+                            .can_control(true)
+                            .build()
+                            .await
+                        else {
+                            return;
+                        };
+
+                        let app_play = app.clone();
+                        let flag_play = Arc::clone(&playing_for_thread);
+                        player.connect_play(move |_| {
+                            if !flag_play.load(Ordering::Relaxed) {
+                                let _ = app_play.emit("bitchord-playback:thumbar-action", "togglePlay");
+                            }
+                        });
+
+                        let app_pause = app.clone();
+                        let flag_pause = Arc::clone(&playing_for_thread);
+                        player.connect_pause(move |_| {
+                            if flag_pause.load(Ordering::Relaxed) {
+                                let _ = app_pause.emit("bitchord-playback:thumbar-action", "togglePlay");
+                            }
+                        });
+
+                        let app_pp = app.clone();
+                        player.connect_play_pause(move |_| {
+                            let _ = app_pp.emit("bitchord-playback:thumbar-action", "togglePlay");
+                        });
+
+                        let app_next = app.clone();
+                        player.connect_next(move |_| {
+                            let _ = app_next.emit("bitchord-playback:thumbar-action", "next");
+                        });
+
+                        let app_prev = app.clone();
+                        player.connect_previous(move |_| {
+                            let _ = app_prev.emit("bitchord-playback:thumbar-action", "previous");
+                        });
+
+                        let task = player.run();
+                        tokio::pin!(task);
+
+                        loop {
+                            tokio::select! {
+                                _ = &mut task => break,
+                                msg = mpris_rx.recv() => {
+                                    let Some(upd) = msg else { break };
+                                    let mut meta_builder = mpris_server::Metadata::builder()
+                                        .title(upd.title);
+                                    if !upd.artist.trim().is_empty() {
+                                        meta_builder = meta_builder.artist([upd.artist]);
+                                    }
+                                    if let Some(alb) = upd.album.filter(|s| !s.trim().is_empty()) {
+                                        meta_builder = meta_builder.album(alb);
+                                    }
+                                    if let Some(art) = upd.artwork_url.filter(|s| !s.trim().is_empty()) {
+                                        meta_builder = meta_builder.art_url(art);
+                                    }
+                                    let status = if upd.playing {
+                                        mpris_server::PlaybackStatus::Playing
+                                    } else {
+                                        mpris_server::PlaybackStatus::Paused
+                                    };
+                                    let _ = player.set_playback_status(status).await;
+                                    let _ = player.set_metadata(meta_builder.build()).await;
+                                }
+                            }
+                        }
+                    });
+                })
+                .ok();
+
+            Self {
+                mpris_tx,
+                playing_flag,
+            }
+        }
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         {
             let _ = app;
             Self { _phantom: () }
@@ -292,7 +404,18 @@ impl SmtcController {
                 });
             }
         }
-        #[cfg(not(any(windows, target_os = "macos")))]
+        #[cfg(target_os = "linux")]
+        {
+            self.playing_flag.store(playing, Ordering::Relaxed);
+            let _ = self.mpris_tx.send(MprisUpdate {
+                title: title.to_string(),
+                artist: artist.to_string(),
+                album: album.map(|s| s.to_string()),
+                artwork_url: artwork_url.map(|s| s.to_string()),
+                playing,
+            });
+        }
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         {
             let _ = (title, artist, album, artwork_url, playing);
         }

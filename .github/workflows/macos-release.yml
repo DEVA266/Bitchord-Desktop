@@ -2,7 +2,7 @@ name: macOS Release
 
 on:
   push:
-    branches: [macos]
+    branches: [main, macos]
     tags: ['v*']
   pull_request:
   workflow_dispatch:

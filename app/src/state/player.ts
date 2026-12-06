@@ -351,7 +351,11 @@ function getDecks(): Promise<Deck[]> {
             status: 'error',
             error:
               st.error ||
-              (desktop?.platform === 'darwin' ? 'Native CoreAudio error' : 'Native WASAPI audio error'),
+              (desktop?.platform === 'darwin'
+                ? 'Native CoreAudio error'
+                : desktop?.platform === 'linux'
+                  ? 'Native ALSA audio error'
+                  : 'Native WASAPI audio error'),
           });
         }
       });

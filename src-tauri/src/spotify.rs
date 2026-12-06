@@ -424,7 +424,7 @@ impl SpotifyService {
                 "js_sdk_data": {
                     "device_brand": "unknown",
                     "device_model": "unknown",
-                    "os": if cfg!(target_os = "macos") { "macos" } else if cfg!(windows) { "windows" } else { "linux" },
+                    "os": if cfg!(target_os = "macos") { "macos" } else if cfg!(target_os = "linux") { "linux" } else { "windows" },
                     "os_version": "unknown",
                     "device_id": dev_id,
                     "device_type": "computer",

@@ -1,13 +1,13 @@
 [package]
-name = "bitchord-macos"
+name = "bitchord-desktop"
 version = "1.0.0"
-description = "Lightweight, open-source BitChord desktop client for macOS"
-authors = ["BitChord macOS Contributors"]
+description = "Lightweight, open-source BitChord desktop client for Windows, macOS, and Linux"
+authors = ["BitChord Contributors"]
 license = "GPL-3.0"
 edition = "2021"
 
 [lib]
-name = "bitchord_macos_lib"
+name = "bitchord_desktop_lib"
 crate-type = ["rlib"]
 
 [build-dependencies]
@@ -38,10 +38,12 @@ uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 coreaudio-rs = "0.14"
-coreaudio-sys = "0.2"
-ringbuf = "0.4"
 souvlaki = "0.9"
 window-vibrancy = "0.8"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+alsa = "0.9"
+mpris-server = "0.8"
 
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.17"

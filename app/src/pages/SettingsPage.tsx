@@ -138,7 +138,9 @@ export default function SettingsPage() {
                   config.desktop
                     ? desktop?.platform === 'darwin'
                       ? 'Lossless addons & Bit-Perfect CoreAudio'
-                      : 'Lossless addons & Bit-Perfect WASAPI'
+                      : desktop?.platform === 'linux'
+                        ? 'Lossless addons & Bit-Perfect ALSA'
+                        : 'Lossless addons & Bit-Perfect WASAPI'
                     : 'Sources & streaming quality'
                 }
               />

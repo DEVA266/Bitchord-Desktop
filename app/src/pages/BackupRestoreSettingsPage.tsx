@@ -287,9 +287,7 @@ export default function BackupRestoreSettingsPage() {
         {!config.desktop || !desktop?.replay || !desktop?.drive ? (
           <section className={settingsUi.group}>
             <div className={settingsUi.integrationPlain}>
-              <span className={settingsUi.integrationName}>
-                Backup and restore requires the {desktop?.platform === 'darwin' ? 'BitChord Mac app' : 'BitChord Windows app'}.
-              </span>
+              <span className={settingsUi.integrationName}>Backup and restore requires the BitChord Desktop app.</span>
             </div>
           </section>
         ) : (
@@ -506,15 +504,26 @@ export default function BackupRestoreSettingsPage() {
                   type="text"
                   className={settingsUi.input}
                   value={deviceName}
-                  placeholder={desktop?.platform === 'darwin' ? 'Mac' : 'Windows PC'}
+                  placeholder={
+                    desktop?.platform === 'darwin'
+                      ? 'Mac'
+                      : desktop?.platform === 'linux'
+                        ? 'Linux PC'
+                        : 'Windows PC'
+                  }
                   onChange={(e) => setDeviceName(e.currentTarget.value)}
                   onBlur={() => void saveOptions()}
                 />
               </div>
             </section>
             <p className={settingsUi.footer}>
-              {desktop?.platform === 'darwin' ? 'macOS Replay' : 'Windows Replay'} displays <strong>this computer’s stats only</strong>. Because Google isolates Hidden App Folders
-              per Cloud Project, the official Android app only discovers this device in Drive if both share the same Cloud
+              {desktop?.platform === 'darwin'
+                ? 'macOS Replay'
+                : desktop?.platform === 'linux'
+                  ? 'Linux Replay'
+                  : 'Windows Replay'}{' '}
+              displays <strong>this {desktop?.platform === 'darwin' ? 'computer’s' : 'PC’s'} stats only</strong>. Because Google isolates Hidden App Folders
+              per Cloud Project, the official Android app only discovers this {desktop?.platform === 'darwin' ? 'device' : 'PC'} in Drive if both share the same Cloud
               Project ID; otherwise use the 3-step phone sync below.
             </p>
 
@@ -540,7 +549,7 @@ export default function BackupRestoreSettingsPage() {
                   <li>
                     <strong>Right here on {desktop?.platform === 'darwin' ? 'Mac' : 'PC'}:</strong> Pick your folder below and click{' '}
                     <strong>1-Click Sync Latest File</strong>, or click <strong>Choose Phone Backup (.json)</strong>.
-                    BitChord adds only your new desktop listening minutes and keeps all phone stats &amp; settings intact.
+                    BitChord Desktop adds only your new desktop listening minutes and keeps all phone stats &amp; settings intact.
                   </li>
                   <li>
                     <strong>Back on Android BitChord:</strong> Go to <strong>Settings → Your data → Import data</strong>{' '}
@@ -564,7 +573,7 @@ export default function BackupRestoreSettingsPage() {
                     <Select
                       label="Sync folder"
                       value={selectedFolder}
-                      options={syncFolders.map((f) => ({ value: f, label: f.split('\\').pop() || f }))}
+                      options={syncFolders.map((f) => ({ value: f, label: f.split(/[\\/]/).pop() || f }))}
                       onChange={(f) => {
                         setSelectedFolder(f);
                         void saveOptions({ syncFolder: f });

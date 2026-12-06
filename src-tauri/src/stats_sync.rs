@@ -337,20 +337,21 @@ struct DriveFile {
     app_properties: Option<HashMap<String, String>>,
 }
 
-fn platform_version_suffix() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "macos"
-    } else if cfg!(windows) {
-        "windows"
-    } else {
+fn desktop_version_name() -> String {
+    let os_tag = if cfg!(target_os = "linux") {
         "linux"
-    }
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "windows"
+    };
+    format!("{}-{os_tag}", env!("CARGO_PKG_VERSION"))
 }
 
 fn is_desktop_backup_version(version_name: &str) -> bool {
     version_name.ends_with("-windows")
-        || version_name.ends_with("-macos")
         || version_name.ends_with("-linux")
+        || version_name.ends_with("-macos")
 }
 
 fn default_pc_name() -> String {
@@ -375,12 +376,25 @@ fn default_pc_name() -> String {
         }
         return "Mac".to_string();
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
     {
         std::env::var("COMPUTERNAME")
             .ok()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| "Windows PC".to_string())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        std::env::var("HOSTNAME")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                std::fs::read_to_string("/etc/hostname")
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_else(|| "Linux PC".to_string())
     }
 }
 
@@ -807,7 +821,7 @@ impl StatsAndSyncService {
         let file = BackupFile {
             app: "bitchord".to_string(),
             version: 1,
-            version_name: format!("{}-{}", env!("CARGO_PKG_VERSION"), platform_version_suffix()),
+            version_name: desktop_version_name(),
             exported_at: chrono::Utc::now().to_rfc3339(),
             settings: HashMap::new(),
             listening,
@@ -975,9 +989,11 @@ impl StatsAndSyncService {
                 "Downloads",
                 "Documents",
                 "Google Drive/My Drive",
+                "My Drive",
                 "Google Drive",
                 "OneDrive",
                 "Dropbox",
+                "Nextcloud",
                 "Library/Mobile Documents/com~apple~CloudDocs",
             ];
             for rel in rels {
@@ -1002,6 +1018,12 @@ impl StatsAndSyncService {
                         }
                     }
                 }
+            }
+        }
+        #[cfg(not(windows))]
+        if let Some(dl) = dirs::download_dir() {
+            if dl.is_dir() {
+                candidates.push(dl.to_string_lossy().into_owned());
             }
         }
         #[cfg(windows)]
@@ -1054,7 +1076,7 @@ impl StatsAndSyncService {
             name: dev_name,
             owner_install: cfg.install_id.clone(),
             updated_at: now,
-            version_name: format!("{}-{}", env!("CARGO_PKG_VERSION"), platform_version_suffix()),
+            version_name: desktop_version_name(),
             months: month_hashes,
             settings: HashMap::new(),
         };
@@ -1611,7 +1633,7 @@ impl StatsAndSyncService {
                 name: cfg.device_name.clone(),
                 owner_install: cfg.install_id.clone(),
                 updated_at: now_ms(),
-                version_name: format!("{}-{}", env!("CARGO_PKG_VERSION"), platform_version_suffix()),
+                version_name: desktop_version_name(),
                 months: hashes,
                 settings: HashMap::new(),
             };
@@ -1980,7 +2002,25 @@ pub fn open_external_url_in_browser(url: &str) -> Result<(), String> {
     }
     #[cfg(all(not(windows), not(target_os = "macos")))]
     {
-        let _ = parsed;
+        use std::process::{Command, Stdio};
+        let url_str = parsed.as_str();
+        let launched = Command::new("xdg-open")
+            .arg(url_str)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .or_else(|_| {
+                Command::new("gio")
+                    .args(["open", url_str])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+            });
+        if let Err(e) = launched {
+            return Err(format!("Failed opening default browser: {e}"));
+        }
     }
     Ok(())
 }

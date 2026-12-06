@@ -195,28 +195,26 @@ impl DiscordService {
         }
         let client_id = std::env::var("BITCHORD_DISCORD_CLIENT_ID")
             .unwrap_or_else(|_| DISCORD_CLIENT_ID.to_string());
-        for idx in 0..10 {
-            if let Some(mut f) = open_discord_ipc_stream(idx) {
-                let handshake = json!({ "v": 1, "client_id": client_id });
-                if write_ipc_frame(&mut f, 0, &handshake).is_ok() {
-                    if let Ok((_op, reply)) = read_ipc_frame(&mut f) {
-                        let user = reply.pointer("/data/user").map(|u| {
-                            let username = u.get("username").and_then(|v| v.as_str()).unwrap_or("Discord");
-                            let name = u.get("global_name").and_then(|v| v.as_str()).unwrap_or(username);
-                            let id = u.get("id").and_then(|v| v.as_str()).unwrap_or("");
-                            let avatar = u.get("avatar").and_then(|v| v.as_str()).map(|a| {
-                                format!("https://cdn.discordapp.com/avatars/{id}/{a}.png")
-                            });
-                            json!({ "name": name, "username": username, "avatarUrl": avatar })
+        for mut f in open_discord_ipc_candidates() {
+            let handshake = json!({ "v": 1, "client_id": client_id });
+            if write_ipc_frame(&mut f, 0, &handshake).is_ok() {
+                if let Ok((_op, reply)) = read_ipc_frame(&mut f) {
+                    let user = reply.pointer("/data/user").map(|u| {
+                        let username = u.get("username").and_then(|v| v.as_str()).unwrap_or("Discord");
+                        let name = u.get("global_name").and_then(|v| v.as_str()).unwrap_or(username);
+                        let id = u.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                        let avatar = u.get("avatar").and_then(|v| v.as_str()).map(|a| {
+                            format!("https://cdn.discordapp.com/avatars/{id}/{a}.png")
                         });
-                        *self.pipe.lock() = Some(f);
-                        let mut s = self.state.lock();
-                        s.connected = true;
-                        s.gateway = "ready";
-                        s.user = user;
-                        s.problem = None;
-                        return true;
-                    }
+                        json!({ "name": name, "username": username, "avatarUrl": avatar })
+                    });
+                    *self.pipe.lock() = Some(f);
+                    let mut s = self.state.lock();
+                    s.connected = true;
+                    s.gateway = "ready";
+                    s.user = user;
+                    s.problem = None;
+                    return true;
                 }
             }
         }
@@ -245,30 +243,48 @@ impl DiscordService {
 }
 
 #[cfg(windows)]
-fn open_discord_ipc_stream(idx: u8) -> Option<IpcStream> {
-    let path = format!(r"\\.\pipe\discord-ipc-{idx}");
-    OpenOptions::new().read(true).write(true).open(&path).ok()
+fn open_discord_ipc_candidates() -> Vec<IpcStream> {
+    let mut out = Vec::new();
+    for idx in 0..10 {
+        let path = format!(r"\\.\pipe\discord-ipc-{idx}");
+        if let Ok(f) = OpenOptions::new().read(true).write(true).open(&path) {
+            out.push(f);
+        }
+    }
+    out
 }
 
 #[cfg(unix)]
-fn open_discord_ipc_stream(idx: u8) -> Option<IpcStream> {
-    let mut dirs = Vec::new();
-    for var in ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"] {
-        if let Ok(val) = std::env::var(var) {
-            let trimmed = val.trim_end_matches('/');
-            if !trimmed.is_empty() {
-                dirs.push(trimmed.to_string());
+fn open_discord_ipc_candidates() -> Vec<IpcStream> {
+    let mut dirs: Vec<String> = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"]
+        .iter()
+        .filter_map(|var| std::env::var(var).ok())
+        .map(|s| s.trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    dirs.push("/tmp".to_string());
+    dirs.dedup();
+
+    let mut out = Vec::new();
+    for dir in &dirs {
+        let base = std::path::Path::new(dir);
+        for sub in ["", "app/com.discordapp.Discord", "snap.discord"] {
+            let folder = if sub.is_empty() {
+                base.to_path_buf()
+            } else {
+                base.join(sub)
+            };
+            for idx in 0..10 {
+                let sock = folder.join(format!("discord-ipc-{idx}"));
+                if let Ok(stream) = UnixStream::connect(&sock) {
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(2)));
+                    out.push(stream);
+                }
             }
         }
     }
-    dirs.push("/tmp".to_string());
-    for dir in dirs {
-        let path = format!("{dir}/discord-ipc-{idx}");
-        if let Ok(stream) = UnixStream::connect(&path) {
-            return Some(stream);
-        }
-    }
-    None
+    out
 }
 
 fn write_ipc_frame(f: &mut IpcStream, op: u32, payload: &Value) -> Result<(), String> {
