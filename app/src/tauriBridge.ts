@@ -142,6 +142,16 @@ export interface DesktopSettings {
   outputDeviceId?: string | null;
 }
 
+function detectDesktopPlatform(): 'darwin' | 'win32' | 'linux' {
+  if (typeof navigator !== 'undefined') {
+    const uaDataPlatform = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform;
+    const hint = (uaDataPlatform || navigator.platform || navigator.userAgent || '').toLowerCase();
+    if (hint.includes('mac') || hint.includes('darwin')) return 'darwin';
+    if (hint.includes('linux') || hint.includes('x11')) return 'linux';
+  }
+  return 'win32';
+}
+
 function isTauriRuntime(): boolean {
   if (typeof window === 'undefined') return false;
   const w = window as unknown as Record<string, unknown>;
@@ -173,17 +183,6 @@ function normalizeWindowState(raw: unknown): {
     maximized: Boolean(s.maximized),
     fullscreen: Boolean(s.fullscreen ?? s.fullScreen),
   };
-}
-
-function detectDesktopPlatform(): string {
-  if (typeof navigator === 'undefined') return 'linux';
-  const ua = navigator.userAgent.toLowerCase();
-  const navWithUad = navigator as Navigator & { userAgentData?: { platform?: string } };
-  const plat = (navWithUad.userAgentData?.platform ?? navigator.platform ?? '').toLowerCase();
-  if (plat.includes('win') || ua.includes('windows')) return 'win32';
-  if (plat.includes('mac') || ua.includes('macintosh')) return 'darwin';
-  if (plat.includes('linux') || ua.includes('linux') || ua.includes('x11')) return 'linux';
-  return 'linux';
 }
 
 function installTauriBridge(): void {

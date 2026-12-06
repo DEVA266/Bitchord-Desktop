@@ -136,6 +136,51 @@ describe('buildAudioPipeline', () => {
     expect(dsp.find((r) => r.label === 'Bit-exact')?.value).toBe('No — digital volume (72%)');
   });
 
+  it('reports CoreAudio Exclusive Bit-Perfect telemetry on macOS', () => {
+    const model = buildAudioPipeline(
+      makeInput({
+        platform: 'darwin',
+        outputDeviceLabel: 'FiiO K7',
+        nowPlaying: {
+          title: 'Hi-Res Mac Track',
+          stream: {
+            codec: 'FLAC',
+            itag: null,
+            bitrateKbps: 2800,
+            sampleRateHz: 96000,
+            channels: 2,
+            bitDepth: 24,
+            mode: 'addon',
+            client: 'Tidal',
+          },
+          format: 'FLAC 24-bit 96 kHz',
+          loudnessDb: null,
+        },
+        runtime: {
+          ...baseRuntime,
+          webAudioActive: false,
+          audioContextState: null,
+          nativeEngine: true,
+          bitExact: true,
+          wasapiMode: 'CoreAudio Exclusive (Bit-Perfect)',
+          outputDevice: 'FiiO K7',
+          outputSampleRateHz: 96000,
+          outputBitDepth: 32,
+          baseLatencyMs: null,
+          outputLatencyMs: null,
+        },
+      }),
+    );
+
+    const dsp = model.stages[3]!.rows;
+    expect(dsp.find((r) => r.label === 'Format')?.value).toBe('Bit-Perfect Direct');
+    expect(dsp.find((r) => r.label === 'Output API')?.value).toBe('CoreAudio Exclusive (Hog)');
+    expect(dsp.find((r) => r.label === 'Bit-exact')?.value).toBe('Yes — CoreAudio Exclusive Bit-Perfect');
+
+    const output = model.stages[4]!.rows;
+    expect(output.find((r) => r.label === 'Transport')?.value).toBe('Tauri · macOS CoreAudio');
+  });
+
   it('reports Linux ALSA Direct Bit-Perfect and PipeWire Shared modes accurately', () => {
     const bitPerfectModel = buildAudioPipeline(
       makeInput({

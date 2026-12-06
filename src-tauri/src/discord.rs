@@ -259,7 +259,8 @@ fn open_discord_ipc_candidates() -> Vec<IpcStream> {
     let mut dirs: Vec<String> = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"]
         .iter()
         .filter_map(|var| std::env::var(var).ok())
-        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
         .collect();
     dirs.push("/tmp".to_string());
     dirs.dedup();

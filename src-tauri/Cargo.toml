@@ -1,13 +1,13 @@
 [package]
-name = "bitchord-linux"
+name = "bitchord-desktop"
 version = "1.0.0"
-description = "Lightweight, open-source BitChord desktop client for Linux"
-authors = ["BitChord Linux Contributors"]
+description = "Lightweight, open-source BitChord desktop client for Windows, macOS, and Linux"
+authors = ["BitChord Contributors"]
 license = "GPL-3.0"
 edition = "2021"
 
 [lib]
-name = "bitchord_linux_lib"
+name = "bitchord_desktop_lib"
 crate-type = ["rlib"]
 
 [build-dependencies]
@@ -35,6 +35,11 @@ thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+coreaudio-rs = "0.14"
+souvlaki = "0.9"
+window-vibrancy = "0.8"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 alsa = "0.9"

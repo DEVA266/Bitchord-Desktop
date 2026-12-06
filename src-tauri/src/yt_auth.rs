@@ -13,6 +13,14 @@ use url::Url;
 
 use crate::storage::{delete_secret, read_secret_json, write_secret_json};
 
+const DESKTOP_USER_AGENT: &str = if cfg!(target_os = "macos") {
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+} else if cfg!(target_os = "linux") {
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+} else {
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+};
+
 const MUSIC_ORIGIN: &str = "https://music.youtube.com";
 const WEB_REMIX_VERSION: &str = "1.20251006.03.00";
 const MAX_LOGINS: usize = 10;
@@ -324,16 +332,11 @@ impl YtService {
         if cookie_hdr.is_empty() {
             return None;
         }
-        let ua = if cfg!(target_os = "linux") {
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-        } else {
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-        };
         let resp = self
             .http
             .get(format!("{MUSIC_ORIGIN}/"))
             .header("Cookie", cookie_hdr)
-            .header("User-Agent", ua)
+            .header("User-Agent", DESKTOP_USER_AGENT)
             .send()
             .await
             .ok()?;
@@ -471,11 +474,6 @@ impl YtService {
             _ => reqwest::Method::GET,
         };
 
-        let ua = if cfg!(target_os = "linux") {
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-        } else {
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-        };
         let mut req = self
             .http
             .request(m, parsed)
@@ -485,7 +483,7 @@ impl YtService {
             .header("X-Origin", &origin)
             .header("Origin", &origin)
             .header("Referer", format!("{origin}/"))
-            .header("User-Agent", ua);
+            .header("User-Agent", DESKTOP_USER_AGENT);
 
         if let Some(pid) = page_id {
             req = req.header("X-Goog-PageId", pid);
@@ -676,11 +674,6 @@ impl YtService {
         let yt_load = Arc::clone(self);
         let app_load = app.clone();
 
-        let ua = if cfg!(target_os = "linux") {
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-        } else {
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-        };
         let win = WebviewWindowBuilder::new(app, "yt-signin", WebviewUrl::External(parsed))
             .title("Sign in with Google · BitChord")
             .inner_size(520.0, 760.0)
@@ -688,7 +681,7 @@ impl YtService {
             .transparent(false)
             .decorations(true)
             .visible(true)
-            .user_agent(ua)
+            .user_agent(DESKTOP_USER_AGENT)
             .on_navigation(move |nav_url| {
                 let host = nav_url.host_str().unwrap_or("");
                 if matches!(host, "music.youtube.com" | "www.youtube.com") {

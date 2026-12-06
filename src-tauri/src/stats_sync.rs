@@ -355,6 +355,27 @@ fn is_desktop_backup_version(version_name: &str) -> bool {
 }
 
 fn default_pc_name() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("scutil")
+            .args(["--get", "ComputerName"])
+            .output()
+        {
+            if out.status.success() {
+                let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !s.is_empty() {
+                    return s;
+                }
+            }
+        }
+        if let Ok(h) = std::env::var("HOSTNAME") {
+            let trimmed = h.trim().trim_end_matches(".local");
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        return "Mac".to_string();
+    }
     #[cfg(windows)]
     {
         std::env::var("COMPUTERNAME")
@@ -362,7 +383,7 @@ fn default_pc_name() -> String {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| "Windows PC".to_string())
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         std::env::var("HOSTNAME")
             .ok()
@@ -965,18 +986,37 @@ impl StatsAndSyncService {
             ];
             #[cfg(not(windows))]
             let rels = [
+                "Downloads",
+                "Documents",
                 "Google Drive/My Drive",
                 "My Drive",
                 "Google Drive",
                 "OneDrive",
                 "Dropbox",
                 "Nextcloud",
-                "Downloads",
+                "Library/Mobile Documents/com~apple~CloudDocs",
             ];
             for rel in rels {
                 let p = home.join(rel);
                 if p.is_dir() {
                     candidates.push(p.to_string_lossy().into_owned());
+                }
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let cloud_storage = home.join("Library/CloudStorage");
+                if let Ok(entries) = fs::read_dir(&cloud_storage) {
+                    for entry in entries.flatten() {
+                        let p = entry.path();
+                        if p.is_dir() {
+                            let my_drive = p.join("My Drive");
+                            if my_drive.is_dir() {
+                                candidates.push(my_drive.to_string_lossy().into_owned());
+                            } else {
+                                candidates.push(p.to_string_lossy().into_owned());
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1953,7 +1993,14 @@ pub fn open_external_url_in_browser(url: &str) -> Result<(), String> {
             return Err(format!("Failed opening default browser (error code {})", res.0 as isize));
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(parsed.as_str())
+            .spawn()
+            .map_err(|e| format!("Failed opening default browser: {e}"))?;
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     {
         use std::process::{Command, Stdio};
         let url_str = parsed.as_str();

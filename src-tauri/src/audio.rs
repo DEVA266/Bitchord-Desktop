@@ -8,7 +8,7 @@ use std::fs::{self, File};
 use std::io::{Cursor, Write};
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -24,6 +24,18 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::oneshot;
 #[cfg(windows)]
 use wasapi::{Device, DeviceCollection, Direction, SampleType, ShareMode, StreamMode, WaveFormat};
+#[cfg(target_os = "macos")]
+use coreaudio::audio_unit::audio_format::LinearPcmFlags;
+#[cfg(target_os = "macos")]
+use coreaudio::audio_unit::macos_helpers::{
+    audio_unit_from_device_id, get_audio_device_ids_for_scope, get_audio_device_supports_scope,
+    get_available_sample_rates, get_default_device_id, get_device_name, get_hogging_pid,
+    set_device_sample_rate, toggle_hog_mode, AliveListener,
+};
+#[cfg(target_os = "macos")]
+use coreaudio::audio_unit::render_callback::{self, data};
+#[cfg(target_os = "macos")]
+use coreaudio::audio_unit::{AudioUnit, Element, SampleFormat, Scope, StreamFormat};
 #[cfg(target_os = "linux")]
 use alsa::device_name::HintIter;
 #[cfg(target_os = "linux")]
@@ -307,7 +319,9 @@ impl AudioEngine {
     }
 
     async fn fetch_reference_prefix(&self, url: &str) -> Option<Vec<u8>> {
-        let user_agent = if cfg!(target_os = "linux") {
+        let user_agent = if cfg!(target_os = "macos") {
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        } else if cfg!(target_os = "linux") {
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         } else {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -563,6 +577,19 @@ fn find_ffmpeg() -> Option<PathBuf> {
             return Some(fallback);
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        for candidate in [
+            "/opt/homebrew/bin/ffmpeg",
+            "/usr/local/bin/ffmpeg",
+            "/opt/local/bin/ffmpeg",
+        ] {
+            let path = PathBuf::from(candidate);
+            if path.exists() {
+                return Some(path);
+            }
+        }
+    }
     #[cfg(target_os = "linux")]
     {
         for fallback in ["/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg"] {
@@ -648,6 +675,27 @@ pub fn list_native_devices() -> Vec<AudioDeviceInfo> {
     list
 }
 
+#[cfg(target_os = "macos")]
+pub fn list_native_devices() -> Vec<AudioDeviceInfo> {
+    let default_id = get_default_device_id(false);
+    let mut list = Vec::new();
+    if let Ok(ids) = get_audio_device_ids_for_scope(Scope::Output) {
+        for id in ids {
+            if !get_audio_device_supports_scope(id, Scope::Output).unwrap_or(false) {
+                continue;
+            }
+            let name = get_device_name(id).unwrap_or_else(|_| format!("Audio Device {id}"));
+            let is_default = default_id == Some(id);
+            list.push(AudioDeviceInfo {
+                id: format!("{id}:{name}"),
+                name,
+                is_default,
+            });
+        }
+    }
+    list
+}
+
 #[cfg(target_os = "linux")]
 pub fn list_native_devices() -> Vec<AudioDeviceInfo> {
     let mut list = Vec::new();
@@ -710,7 +758,7 @@ pub fn list_native_devices() -> Vec<AudioDeviceInfo> {
     list
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn list_native_devices() -> Vec<AudioDeviceInfo> {
     Vec::new()
 }
@@ -736,6 +784,36 @@ fn resolve_device(device_id: Option<&str>) -> Result<Device, String> {
     wasapi::get_default_device(&Direction::Render).map_err(|e| format!("No default Windows audio device: {e}"))
 }
 
+#[cfg(target_os = "macos")]
+fn resolve_coreaudio_device(device_id: Option<&str>) -> Result<u32, String> {
+    if let Some(wanted) = device_id {
+        if !wanted.is_empty() && wanted != "default" {
+            if let Ok(ids) = get_audio_device_ids_for_scope(Scope::Output) {
+                let wanted_name = wanted.split_once(':').map(|(_, n)| n).unwrap_or(wanted);
+                for &id in &ids {
+                    if !get_audio_device_supports_scope(id, Scope::Output).unwrap_or(false) {
+                        continue;
+                    }
+                    let name = get_device_name(id).unwrap_or_default();
+                    let composite = format!("{id}:{name}");
+                    if composite == wanted || id.to_string() == wanted {
+                        return Ok(id);
+                    }
+                }
+                for &id in &ids {
+                    if !get_audio_device_supports_scope(id, Scope::Output).unwrap_or(false) {
+                        continue;
+                    }
+                    if get_device_name(id).ok().as_deref() == Some(wanted_name) {
+                        return Ok(id);
+                    }
+                }
+            }
+        }
+    }
+    get_default_device_id(false).ok_or_else(|| "No default macOS audio output device".to_string())
+}
+
 #[cfg(target_os = "linux")]
 #[derive(Clone, Copy)]
 enum AlsaSampleFormat {
@@ -750,6 +828,33 @@ struct BackendOutput {
     audio_client: wasapi::AudioClient,
     render_client: wasapi::AudioRenderClient,
     event_handle: wasapi::Handle,
+}
+
+#[cfg(target_os = "macos")]
+struct BackendOutput {
+    device_id: u32,
+    out_channels: usize,
+    hog_claimed: bool,
+    audio_unit: Mutex<AudioUnit>,
+    alive_listener: Box<AliveListener>,
+    shared_q: Arc<Mutex<VecDeque<f32>>>,
+    cb_paused: Arc<AtomicBool>,
+    cb_muted: Arc<AtomicBool>,
+    cb_volume_bits: Arc<AtomicU32>,
+    target_buf_samples: usize,
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for BackendOutput {
+    fn drop(&mut self) {
+        let _ = self.audio_unit.lock().stop();
+        if self.hog_claimed {
+            let my_pid = std::process::id() as i32;
+            if get_hogging_pid(self.device_id).ok() == Some(my_pid) {
+                let _ = toggle_hog_mode(self.device_id);
+            }
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -811,14 +916,14 @@ fn audio_worker(
     let mut last_emit = Instant::now();
 
     loop {
-        // Drain pending commands; wake immediately when paused and a command arrives.
+        // Drain pending commands; wake immediately when paused or on macOS pump interval.
         let mut commands = Vec::new();
         if session.is_none() {
             match rx.recv() {
                 Ok(c) => commands.push(c),
                 Err(_) => break,
             }
-        } else if session.as_ref().is_some_and(|s| s.paused) {
+        } else if cfg!(target_os = "macos") || session.as_ref().is_some_and(|s| s.paused) {
             if let Ok(c) = rx.recv_timeout(Duration::from_millis(12)) {
                 commands.push(c);
             }
@@ -932,11 +1037,13 @@ fn audio_worker(
                 EngineCmd::SetVolume(vol) => {
                     if let Some(ref mut s) = session {
                         s.volume = vol;
+                        sync_output_volume_mute(s);
                     }
                 }
                 EngineCmd::SetMuted(muted) => {
                     if let Some(ref mut s) = session {
                         s.muted = muted;
+                        sync_output_volume_mute(s);
                     }
                 }
                 EngineCmd::Stop => {
@@ -990,6 +1097,17 @@ fn audio_worker(
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+fn sync_output_volume_mute(s: &mut ActiveSession) {
+    s.backend
+        .cb_volume_bits
+        .store(s.volume.to_bits(), Ordering::Relaxed);
+    s.backend.cb_muted.store(s.muted, Ordering::Relaxed);
+}
+
+#[cfg(not(target_os = "macos"))]
+fn sync_output_volume_mute(_s: &mut ActiveSession) {}
 
 struct OpenedBackend {
     backend: BackendOutput,
@@ -1536,6 +1654,226 @@ fn backend_write_samples(s: &mut ActiveSession, write_frames: usize) -> Result<(
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+fn open_backend(
+    device_id: Option<&str>,
+    sample_rate: u32,
+    _channels: usize,
+    _bit_depth: u32,
+    bit_perfect: bool,
+) -> Result<OpenedBackend, String> {
+    let dev_id = resolve_coreaudio_device(device_id)?;
+    let device_name = get_device_name(dev_id).unwrap_or_else(|_| "macOS Output".to_string());
+    let mut hog_claimed = false;
+    let mut mode_label = "CoreAudio Shared".to_string();
+
+    if bit_perfect {
+        let my_pid = std::process::id() as i32;
+        let cur_hog = get_hogging_pid(dev_id).unwrap_or(-1);
+        if cur_hog == my_pid {
+            hog_claimed = true;
+        } else if cur_hog == -1 {
+            if let Ok(new_pid) = toggle_hog_mode(dev_id) {
+                if new_pid == my_pid {
+                    hog_claimed = true;
+                }
+            }
+        }
+
+        if let Ok(ranges) = get_available_sample_rates(dev_id) {
+            let target = sample_rate as f64;
+            if ranges
+                .iter()
+                .any(|r| target >= r.mMinimum - 1.0 && target <= r.mMaximum + 1.0)
+            {
+                let _ = set_device_sample_rate(dev_id, target);
+            }
+        }
+
+        if hog_claimed {
+            mode_label = "CoreAudio Exclusive (Bit-Perfect)".to_string();
+        } else {
+            mode_label = "CoreAudio Shared (Exclusive refused by device)".to_string();
+        }
+    }
+
+    let mut audio_unit = audio_unit_from_device_id(dev_id, false)
+        .map_err(|e| format!("CoreAudio device init failed: {e:?}"))?;
+    let hw_fmt = audio_unit
+        .output_stream_format()
+        .map_err(|e| format!("CoreAudio stream format query failed: {e:?}"))?;
+    let out_rate = (hw_fmt.sample_rate.round() as u32).max(1);
+    let out_channels = (hw_fmt.channels as usize).clamp(1, 8);
+    let out_bits = 32u32;
+
+    let stream_fmt = StreamFormat {
+        sample_rate: out_rate as f64,
+        sample_format: SampleFormat::F32,
+        flags: LinearPcmFlags::IS_FLOAT | LinearPcmFlags::IS_PACKED,
+        channels: out_channels as u32,
+    };
+    let _ = audio_unit.uninitialize();
+    audio_unit
+        .set_stream_format(stream_fmt, Scope::Input, Element::Output)
+        .map_err(|e| format!("CoreAudio set stream format failed: {e:?}"))?;
+
+    let target_buf_samples = (out_rate as usize / 2).max(4096) * out_channels.max(1);
+    let shared_q = Arc::new(Mutex::new(VecDeque::with_capacity(
+        out_rate as usize * out_channels * 2,
+    )));
+    let cb_paused = Arc::new(AtomicBool::new(true));
+    let cb_muted = Arc::new(AtomicBool::new(false));
+    let cb_volume_bits = Arc::new(AtomicU32::new(1.0_f32.to_bits()));
+
+    let q_ref = Arc::clone(&shared_q);
+    let p_ref = Arc::clone(&cb_paused);
+    let m_ref = Arc::clone(&cb_muted);
+    let v_ref = Arc::clone(&cb_volume_bits);
+
+    type Args = render_callback::Args<data::Interleaved<f32>>;
+    audio_unit
+        .set_render_callback(move |args: Args| {
+            let buf = args.data.buffer;
+            if p_ref.load(Ordering::Relaxed) {
+                buf.fill(0.0);
+                return Ok(());
+            }
+            let gain = if m_ref.load(Ordering::Relaxed) {
+                0.0
+            } else {
+                f32::from_bits(v_ref.load(Ordering::Relaxed))
+            };
+            let consumed = {
+                let mut q = q_ref.lock();
+                let take = buf.len().min(q.len());
+                for dst in buf.iter_mut().take(take) {
+                    let s = q.pop_front().unwrap_or(0.0);
+                    *dst = if gain >= 0.9999 {
+                        s
+                    } else {
+                        (s * gain).clamp(-1.0, 1.0)
+                    };
+                }
+                take
+            };
+            if consumed < buf.len() {
+                buf[consumed..].fill(0.0);
+            }
+            Ok(())
+        })
+        .map_err(|e| format!("CoreAudio render callback error: {e:?}"))?;
+
+    audio_unit
+        .initialize()
+        .map_err(|e| format!("CoreAudio AudioUnit initialize failed: {e:?}"))?;
+
+    let mut alive_listener = Box::new(AliveListener::new(dev_id));
+    let _ = alive_listener.register();
+
+    Ok(OpenedBackend {
+        backend: BackendOutput {
+            device_id: dev_id,
+            out_channels,
+            hog_claimed,
+            audio_unit: Mutex::new(audio_unit),
+            alive_listener,
+            shared_q,
+            cb_paused,
+            cb_muted,
+            cb_volume_bits,
+            target_buf_samples,
+        },
+        device_name,
+        out_rate,
+        out_channels,
+        out_bits,
+        out_float: true,
+        used_exclusive: hog_claimed,
+        mode_label,
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn backend_start(b: &BackendOutput) -> Result<(), String> {
+    b.cb_paused.store(false, Ordering::SeqCst);
+    b.audio_unit
+        .lock()
+        .start()
+        .map_err(|e| format!("CoreAudio start stream failed: {e:?}"))
+}
+
+#[cfg(target_os = "macos")]
+fn backend_stop(b: &BackendOutput) {
+    b.cb_paused.store(true, Ordering::SeqCst);
+    let _ = b.audio_unit.lock().stop();
+}
+
+#[cfg(target_os = "macos")]
+fn backend_drain(b: &BackendOutput) {
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_millis(1000) {
+        if !b.alive_listener.is_alive()
+            || b.cb_paused.load(Ordering::Relaxed)
+            || b.shared_q.lock().is_empty()
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    backend_stop(b);
+}
+
+#[cfg(target_os = "macos")]
+fn backend_reset(b: &BackendOutput) {
+    backend_stop(b);
+    b.shared_q.lock().clear();
+}
+
+#[cfg(target_os = "macos")]
+fn backend_pause(s: &mut ActiveSession) {
+    backend_stop(&s.backend);
+}
+
+#[cfg(target_os = "macos")]
+fn backend_resume(s: &mut ActiveSession) -> Result<(), String> {
+    backend_start(&s.backend)
+}
+
+#[cfg(target_os = "macos")]
+fn backend_wait(b: &BackendOutput, timeout_ms: u32) -> bool {
+    if !b.alive_listener.is_alive() || b.shared_q.lock().len() < b.target_buf_samples / 2 {
+        return true;
+    }
+    std::thread::sleep(Duration::from_millis(timeout_ms.min(20) as u64));
+    true
+}
+
+#[cfg(target_os = "macos")]
+fn backend_current_padding(b: &BackendOutput, _exclusive: bool) -> u64 {
+    (b.shared_q.lock().len() / b.out_channels.max(1)) as u64
+}
+
+#[cfg(target_os = "macos")]
+fn backend_available_frames(b: &BackendOutput, _exclusive: bool) -> Result<usize, String> {
+    if !b.alive_listener.is_alive() {
+        return Err("Audio output device was disconnected".to_string());
+    }
+    let current_queued = b.shared_q.lock().len();
+    let deficit_samples = b.target_buf_samples.saturating_sub(current_queued);
+    Ok(deficit_samples / b.out_channels.max(1))
+}
+
+#[cfg(target_os = "macos")]
+fn backend_write_samples(s: &mut ActiveSession, write_frames: usize) -> Result<(), String> {
+    let total_samples = write_frames * s.out_channels;
+    let mut q = s.backend.shared_q.lock();
+    for _ in 0..total_samples {
+        q.push_back(s.pcm_queue.pop_front().unwrap_or(0.0));
+    }
+    s.frames_written += write_frames as u64;
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn open_session(
     generation: u64,
@@ -1640,6 +1978,8 @@ fn open_session(
         volume: st_snap.volume,
         muted: st_snap.muted,
     };
+
+    sync_output_volume_mute(&mut sess);
 
     if start_sec > 0.01 {
         let _ = seek_session_accurate(&mut sess, start_sec);

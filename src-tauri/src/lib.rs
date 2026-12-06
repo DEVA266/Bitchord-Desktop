@@ -207,7 +207,11 @@ async fn bridge_call(app: AppHandle, state: State<'_, AppState>, request: Value)
                 Err(e) => err_resp(&id, "internal", e),
             }
         }
-        other => err_resp(&id, "unsupported", format!("{other} is not supported on this platform")),
+        other => err_resp(
+            &id,
+            "unsupported",
+            format!("{other} is not supported on {}", std::env::consts::OS),
+        ),
     };
 
     Ok(resp)
@@ -623,6 +627,18 @@ pub fn run() {
             drive_devices,
             window_control,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running BitChord");
+        .build(tauri::generate_context!())
+        .expect("error while building BitChord")
+        .run(|_app_handle, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { has_visible_windows, .. } = _event {
+                if !has_visible_windows {
+                    if let Some(w) = _app_handle.get_webview_window("main") {
+                        let _ = w.show();
+                        let _ = w.unminimize();
+                        let _ = w.set_focus();
+                    }
+                }
+            }
+        });
 }

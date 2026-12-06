@@ -136,9 +136,11 @@ export default function SettingsPage() {
                 title="Audio Quality & Output"
                 value={
                   config.desktop
-                    ? desktop?.platform === 'linux'
-                      ? 'Lossless addons & Bit-Perfect ALSA'
-                      : 'Lossless addons & Bit-Perfect WASAPI'
+                    ? desktop?.platform === 'darwin'
+                      ? 'Lossless addons & Bit-Perfect CoreAudio'
+                      : desktop?.platform === 'linux'
+                        ? 'Lossless addons & Bit-Perfect ALSA'
+                        : 'Lossless addons & Bit-Perfect WASAPI'
                     : 'Sources & streaming quality'
                 }
               />

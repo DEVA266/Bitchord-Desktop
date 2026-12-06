@@ -9,7 +9,7 @@ import { AUDIO_QUALITIES, useAudioQualitySettings, type AudioQualityLevel } from
 import { Toggle } from './IntegrationSettings';
 import { settingsUi } from './settingsStyles';
 
-/** Audio quality: sources, streaming ceilings, Dolby Atmos, and Windows WASAPI output / Bit-Perfect. */
+/** Audio quality: sources, streaming ceilings, Dolby Atmos, and native desktop output / Bit-Perfect. */
 export default function AudioQualitySettingsPage() {
   const wifiQuality = useAudioQualitySettings((s) => s.wifiQuality);
   const cellularQuality = useAudioQualitySettings((s) => s.cellularQuality);
@@ -33,6 +33,7 @@ export default function AudioQualitySettingsPage() {
       .catch(() => {});
   }, []);
 
+  const isMac = desktop?.platform === 'darwin';
   const deviceOptions = [
     { value: '__default__', label: 'System Default Device' },
     ...devices.map((d) => ({
@@ -89,7 +90,11 @@ export default function AudioQualitySettingsPage() {
         {config.desktop && desktop?.audio && (
           <>
             <h2 className={settingsUi.sectionHeader}>
-              {desktop.platform === 'linux' ? 'Linux Audio Output' : 'Windows Audio Output'}
+              {isMac
+                ? 'macOS Audio Output (CoreAudio)'
+                : desktop.platform === 'linux'
+                  ? 'Linux Audio Output'
+                  : 'Windows Audio Output'}
             </h2>
             <section className={settingsUi.group}>
               <label className={settingsUi.controlRow}>
@@ -110,14 +115,18 @@ export default function AudioQualitySettingsPage() {
               </label>
               <Toggle
                 label={
-                  desktop.platform === 'linux'
-                    ? 'Bit-Perfect Mode (ALSA Direct Hardware)'
-                    : 'Bit-Perfect Mode (WASAPI Exclusive)'
+                  isMac
+                    ? 'Bit-Perfect Mode (CoreAudio Exclusive)'
+                    : desktop.platform === 'linux'
+                      ? 'Bit-Perfect Mode (ALSA Direct Hardware)'
+                      : 'Bit-Perfect Mode (WASAPI Exclusive)'
                 }
                 detail={
-                  desktop.platform === 'linux'
-                    ? 'Open the ALSA hardware DAC directly so lossless & hi-res tracks play bit-exact at native sample rate and bit depth (falls back to PipeWire/ALSA shared mixer if busy). Applied when the next track loads.'
-                    : 'Bypass the Windows audio mixer in Exclusive Mode so lossless & hi-res tracks play bit-exact at native sample rate and bit depth. Applied when the next track loads.'
+                  isMac
+                    ? 'Enable CoreAudio Exclusive Hog Mode and automatic DAC sample-rate switching so lossless & hi-res tracks play bit-exact without macOS mixer resampling. Applied when the next track loads.'
+                    : desktop.platform === 'linux'
+                      ? 'Open the ALSA hardware DAC directly so lossless & hi-res tracks play bit-exact at native sample rate and bit depth (falls back to PipeWire/ALSA shared mixer if busy). Applied when the next track loads.'
+                      : 'Bypass the Windows audio mixer in Exclusive Mode so lossless & hi-res tracks play bit-exact at native sample rate and bit depth. Applied when the next track loads.'
                 }
                 icon={<AudioLines size={18} />}
                 checked={desktopSettings?.bitPerfect ?? false}

@@ -14,5 +14,5 @@ fn main() {
         }
     }
 
-    bitchord_linux_lib::run();
+    bitchord_desktop_lib::run();
 }

@@ -39,7 +39,7 @@ interface DesktopWindow {
   onStateChange?(callback: (state: { maximized: boolean; fullscreen: boolean }) => void): () => void;
 }
 
-export type ThumbarAction = 'toggleShuffle' | 'previous' | 'togglePlay' | 'next' | 'cycleRepeat';
+export type ThumbarAction = 'toggleShuffle' | 'previous' | 'togglePlay' | 'play' | 'pause' | 'next' | 'cycleRepeat';
 
 export interface ThumbarState {
   hasTrack: boolean;
