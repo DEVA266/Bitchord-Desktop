@@ -1175,11 +1175,14 @@ fn try_open_alsa_pcm(
     }
 
     let fmt = chosen_fmt.ok_or_else(|| format!("ALSA device '{pcm_name}' refused supported PCM formats"))?;
-    let hwp = pcm.hw_params_current().map_err(|e| format!("ALSA current hw_params failed: {e}"))?;
-    let out_rate = hwp.get_rate().unwrap_or(sample_rate);
-    let out_channels = hwp.get_channels().unwrap_or(channels.max(1) as u32) as usize;
-    let can_pause = hwp.can_pause();
-    let buffer_frames = (hwp.get_buffer_size().unwrap_or(2048).max(256)) as usize;
+    let (out_rate, out_channels, can_pause, buffer_frames) = {
+        let hwp = pcm.hw_params_current().map_err(|e| format!("ALSA current hw_params failed: {e}"))?;
+        let out_rate = hwp.get_rate().unwrap_or(sample_rate);
+        let out_channels = hwp.get_channels().unwrap_or(channels.max(1) as u32) as usize;
+        let can_pause = hwp.can_pause();
+        let buffer_frames = (hwp.get_buffer_size().unwrap_or(2048).max(256)) as usize;
+        (out_rate, out_channels, can_pause, buffer_frames)
+    };
 
     let (sample_format, out_bits, out_float) = match fmt {
         Format::FloatLE => (AlsaSampleFormat::F32, 32, true),
