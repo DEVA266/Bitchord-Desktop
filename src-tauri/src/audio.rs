@@ -8,7 +8,9 @@ use std::fs::{self, File};
 use std::io::{Cursor, Write};
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(target_os = "macos")]
+use std::sync::atomic::AtomicU32;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -1520,7 +1522,7 @@ fn backend_available_frames(b: &BackendOutput, exclusive: bool) -> Result<usize,
     let buffer_frames = b
         .audio_client
         .get_buffer_size()
-        .map_err(|e| format!("WASAPI buffer count failed: {e}"))?;
+        .map_err(|e| format!("WASAPI buffer count failed: {e}"))? as u64;
     let padding = backend_current_padding(b, exclusive);
     Ok(buffer_frames.saturating_sub(padding) as usize)
 }
