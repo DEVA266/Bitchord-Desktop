@@ -32,15 +32,15 @@ All desktop builds for **Windows**, **macOS**, and **Linux** are published toget
 | --- | --- | --- | --- | --- |
 | **Windows** *(Installer — Recommended)* | **`BitChord_1.0.0_x64-setup.exe`** | ~6.0 MB | Windows 10 (64-bit, Build 19041+) & Windows 11 (64-bit) | **Most Windows users.** Standard per-user NSIS installer with Start Menu shortcut, uninstaller, and automatic WebView2 Runtime bootstrapper. |
 | **Windows** *(Portable)* | **`BitChord-v1.0.0-windows-portable.exe`** *(saves as `bitchord-windows.exe`)* | ~11.6 MB | Windows 10 (64-bit, updated) & Windows 11 (64-bit) | **Portable / Zero-install users.** Single standalone `.exe` — run directly from any folder or USB drive *(requires Microsoft Edge WebView2 Runtime)*. |
-| **macOS** *(Universal — Recommended)* | **`BitChord_1.0.0_universal.dmg`** | ~10.5 MB | **Apple Silicon (M1–M4)** & **Intel Macs** · macOS 10.15+ | **Most macOS users.** Universal disk image — open and drag **BitChord** into **Applications**. |
-| **macOS** *(Archive)* | **`BitChord_1.0.0_universal-macos.app.tar.gz`** | ~10.3 MB | **Apple Silicon (M1–M4)** & **Intel Macs** · macOS 10.15+ | **Archive fallback.** Extract `BitChord.app` directly without mounting a `.dmg`. |
+| **macOS** *(Universal — Recommended)* | **`BitChord_1.0.0_universal.dmg`** | ~10.5 MB | **Apple Silicon (All M-Series)** & **Intel Macs** · macOS 10.15+ | **Most macOS users.** Universal disk image — open and drag **BitChord** into **Applications**. |
+| **macOS** *(Archive)* | **`BitChord_1.0.0_universal-macos.app.tar.gz`** | ~10.3 MB | **Apple Silicon (All M-Series)** & **Intel Macs** · macOS 10.15+ | **Archive fallback.** Extract `BitChord.app` directly without mounting a `.dmg`. |
 | **Linux** *(AppImage)* | **`BitChord_1.0.0_amd64.AppImage`** | ~91.7 MB | Modern 64-bit (`x86_64` / `amd64`) Linux distributions | **Linux desktop users.** Portable AppImage — mark executable and run, or manage cleanly via **Gear Lever**. |
 | **Source Code** | **`Source code (zip)` / `Source code (tar.gz)`** | — | Windows, macOS, Linux | **Developers** auditing the code or building locally from source. |
 
 ### Quick Install Notes by OS
 
 - **Windows:** Because `v1.0.0` is an open-source build without a commercial EV code-signing certificate yet, Windows SmartScreen may ask before running — click **More info → Run anyway** (full steps are on the [Releases page](https://github.com/DEVA266/Bitchord-Desktop/releases/tag/v1.0.0)).
-- **macOS (Gatekeeper):** Because BitChord is distributed outside the Mac App Store without a paid Apple Developer ID certificate, on first launch **Right-click (Control-click) `BitChord.app` → Open** in `/Applications`, or run:
+- **macOS (Gatekeeper):** Because BitChord is distributed outside the Mac App Store without a paid Apple Developer ID certificate, on first launch try opening it once, then go to **System Settings → Privacy & Security → Open Anyway** *(or **Control-click `BitChord.app` → Open** on older macOS)*, or run:
   ```bash
   xattr -cr /Applications/BitChord.app
   ```
